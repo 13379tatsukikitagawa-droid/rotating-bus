@@ -131,7 +131,7 @@ export function buildCrowd(model: People, rings: RingsView): CrowdView {
 
   placed.forEach((p, i) => {
     const sitting = p.state === 'sit';
-    const boards = p.state === 'queue';
+    const boards = p.state === 'queue' || p.state === 'gone'; // 停留所から乗ってくる人
     // 先にゆずる人は、お年寄りの姿にする
     const look = makeLook(i, p.priority ? kinds.length - 1 : undefined);
     if (p.priority) Object.assign(look, { hair: look.hair === 'short' ? 'thin' : look.hair, hairColor: gray[i % 2] });

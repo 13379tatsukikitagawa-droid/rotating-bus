@@ -30,7 +30,7 @@ function act(g: Game, a: Action) {
   g.do();
 }
 
-/** pressAfter 秒すわってから、降車ボタンを押す */
+/** 発車して pressAfter 秒たってから、降車ボタンを押す */
 function ride(ring: number, pressAfter: number) {
   const g = new Game();
   const near = RINGS[ring].zStart + RING.length / 2 + 0.2;
@@ -41,9 +41,19 @@ function ride(ring: number, pressAfter: number) {
   wait(g, () => g.phase === 'seated');
   expect(g.eye).toBeCloseTo(PLAYER.eyeSit);
   const start = g.rings[ring].offset;
+  if (g.drive.state !== 'moving') expect(g.action()).toBeNull(); // 発車するまで、ボタンは押さない
+  wait(g, () => g.action() === 'button');
   for (let t = 0; t < pressAfter; t += dt) g.update(dt, { x: 1, z: 1 });
   act(g, 'button');
-  const back = wait(g, () => g.action() === 'rise');
+  const left = g.drive.timeLeft;
+  let early = false;
+  wait(g, () => {
+    // 走っている間は、席が着いていても立てない
+    if (g.drive.door < 1) expect(g.action()).toBeNull();
+    if (g.drive.state === 'moving' && g.lamp(ring) === 'wait') early = true;
+    return g.action() === 'rise';
+  }, 120);
+  expect([g.drive.state, g.drive.door, g.drive.speed]).toEqual(['open', 1, 0]);
   g.do();
   wait(g, () => g.phase === 'walk');
   expect(g.eye).toBeCloseTo(PLAYER.eyeStand);
@@ -51,21 +61,39 @@ function ride(ring: number, pressAfter: number) {
   expect(gap).toBeGreaterThan(PLAYER.radius - 0.02); // 立ったとき、何にもめりこまない
   act(g, 'takeBag');
   wait(g, () => g.phase === 'walk');
-  expect(g.bag).toBeNull();
   const exit = (DOORS.exit.zStart + DOORS.exit.zEnd) / 2;
   walkUntil(g, 0, ring ? -1 : 1, () => (ring ? g.pos.z <= exit : g.pos.z >= exit));
   walkUntil(g, -1, 0, () => placeOf(g.pos) === 'outside');
-  return { back, turned: g.rings[ring].offset - start };
+  // 降りたあと、立ち止まっていても、バスはドアを閉めて走り去る
+  wait2(g, () => g.busGone);
+  return { early, left, turned: g.rings[ring].offset - start };
 }
+const wait2 = (g: Game, done: () => boolean, max = 200) => {
+  let t = 0;
+  while (!done()) {
+    g.update(dt, { x: 0, z: 0 });
+    if ((t += dt) > max) throw new Error(`終わらない：${g.drive.state} ${g.drive.stop} ${g.pos.x} ${g.pos.z}`);
+  }
+};
 
 describe('最初から最後まで', () => {
-  it.each([[1, 20], [1, 8], [1, 14.2], [0, 20], [0, 6]])('輪 %i：%f 秒後にボタンを押しても、運ばれて降りられる', (ring, sec) => {
-    const { back, turned } = ride(ring, sec);
-    expect(back).toBeLessThan(30);
+  it.each([[1, 15], [1, 8], [1, 22], [0, 15], [0, 6]])('輪 %i：発車して %f 秒後にボタンを押すと、着く前に通路側へ運ばれる', (ring, sec) => {
+    const { early, left, turned } = ride(ring, sec);
+    expect(left).toBeGreaterThan(27);
+    expect(early).toBe(true);
     expect(turned).toBeGreaterThan(4); // 窓側を回って、もどってくる
   });
-  it('すわってすぐ押したら、回らずに立てる', () => {
-    expect(ride(1, 0.1).turned).toBeLessThan(0.3);
+  it('ボタンがおそいときは、止まってから回り終えて、立てる', () => {
+    expect(ride(1, 48).early).toBe(false);
+  });
+  it('走っている間は、ドアから外へ出られない', () => {
+    const g = new Game();
+    walkUntil(g, 0, -1, () => g.pos.z < 7.6);
+    wait2(g, () => g.drive.state === 'moving');
+    for (let i = 0; i < 60 * 20; i++) {
+      g.update(dt, { x: -1, z: i % 600 < 300 ? -0.3 : 0.3 });
+      expect(g.pos.x).toBeGreaterThan(PLAYER.radius - 0.01);
+    }
   });
   it('やり直すと、最初の状態に戻る', () => {
     const g = new Game();
@@ -80,7 +108,7 @@ describe('最初から最後まで', () => {
 
 describe('ほかの乗客が動く中で、最初から最後まで', () => {
   // [輪, 動き出すまでの秒, すわってからボタンまでの秒]
-  it.each([[1, 0, 1], [1, 0, 15], [1, 5, 40], [1, 30, 10], [0, 0, 2], [0, 12, 20], [0, 0, 60], [1, 80, 20], [0, 80, 5]])('輪 %i、%f 秒待ってから歩き、すわって %f 秒後にボタン', (ring, late, press) => {
+  it.each([[1, 0, 1], [1, 0, 15], [1, 5, 40], [1, 30, 10], [0, 0, 2], [0, 12, 20], [0, 0, 60], [1, 90, 20], [0, 90, 5]])('輪 %i、%f 秒待ってから歩き、ボタンが出て %f 秒後に押す', (ring, late, press) => {
     const g = new Game(new People());
     const stay = (sec: number) => {
       for (let t = 0; t < sec; t += dt) g.update(dt, { x: 0, z: 0 });
@@ -104,9 +132,10 @@ describe('ほかの乗客が動く中で、最初から最後まで', () => {
     wait(g, () => g.action() === 'sit', 60);
     g.do();
     wait(g, () => g.phase === 'seated');
+    wait(g, () => g.action() === 'button', 120);
     stay(press);
     act(g, 'button');
-    wait(g, () => g.action() === 'rise', 90);
+    wait(g, () => g.action() === 'rise', 120);
     g.do();
     wait(g, () => g.phase === 'walk');
     act(g, 'takeBag');
@@ -117,9 +146,8 @@ describe('ほかの乗客が動く中で、最初から最後まで', () => {
       g.update(dt, Math.abs(dz) > 0.15 ? { x: g.pos.x > 0.35 ? -0.4 : Math.sin(i / 50) * 0.3, z: Math.sign(dz) } : { x: -1, z: 0 });
     }
     expect(placeOf(g.pos)).toBe('outside');
-    // 自分が降りたあとも、ほかの人は止まらずに終わる
-    for (let i = 0; i < 60 * 150 && !g.people!.settled(); i++) g.update(dt, { x: -0.3, z: -1 });
-    expect(g.people!.list.filter((p) => !['sit', 'stand', 'gone'].includes(p.state)).map((p) => `${p.id} ${p.state}`)).toEqual([]);
+    // 自分が降りたあとも、ほかの人は止まらずに乗り降りし、バスは走り去る
+    wait2(g, () => g.busGone);
     const seats = g.people!.list.filter((p) => p.state === 'sit').map((p) => p.ring * 10 + p.seat);
     expect(new Set(seats).size).toBe(seats.length);
   }, 60000);

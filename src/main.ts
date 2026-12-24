@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AISLE, BUS, DOORS, FOV, LIGHT, LUGGAGE, PLAYER } from './config';
+import { AISLE, BUS, DOORS, FOV, LIGHT, LUGGAGE, PLAYER, STOPS } from './config';
 import { Input } from './input';
 import { crowdObstacles } from './sim/crowd';
 import { Game, type Action, type Lamp } from './sim/game';
@@ -64,9 +64,10 @@ crowd.driver.position.set(1.74, 0.02, 1.13);
 const bus = buildBus();
 bus.roof.add(crowd.straps);
 bus.group.remove(bus.roof);
-const roof = mergeStatic(bus.roof);
+const roof = new THREE.Group().add(mergeStatic(bus.roof), bus.screen);
+const outside = buildOutside();
 crowd.people.add(rings.bags); // 荷物は、乗客といっしょに出したり消したりする
-scene.add(mergeStatic(bus.group), roof, mergeStatic(buildOutside()), rings.base, rings.moving, rings.myBag, crowd.people, crowd.driver, crowd.me);
+scene.add(mergeStatic(bus.group), roof, bus.leaves, outside.group, rings.base, rings.moving, rings.myBag, crowd.people, crowd.driver, crowd.me);
 const inside = insideMeasures();
 const above = topMeasures();
 scene.add(inside, above);
@@ -242,10 +243,16 @@ function hint(place: Place): { text: string; action: boolean } {
   if (topView) return say(touch.matches ? '「メニュー」からもどれます' : '上から見た図');
   const a = game.action();
   if (a) return { text: `${touch.matches ? '' : 'E：'}${actionNames[a]}`, action: true };
-  if (game.phase === 'seated') return say(game.lamp(game.seat!.ring) === 'stand' ? '前の人が通るのを待つ' : '席が通路へ向かっています');
+  if (game.phase === 'seated') {
+    if (!game.pressed) return say('発車を待っています');
+    const l = game.lamp(game.seat!.ring);
+    if (l === 'wait') return say(game.drive.state === 'moving' ? '着くまで、すわったまま待つ' : 'ドアが開くまで、すわったまま待つ');
+    return say(l === 'stand' ? '前の人が通るのを待つ' : '席が通路へ向かっています');
+  }
   if (game.phase !== 'walk') return say('');
   if (people.makeWay && showPeople) return say('通る人に、道をあける');
-  if (place === 'outside') return say(game.rode ? '降りられました' : '「最初から」で、もう一度乗れます');
+  if (game.atDoor && !game.outside && !game.rode) return say('ドアから、少しはなれる');
+  if (place === 'outside') return say(game.rode && !game.busGone ? '降りられました' : '「最初から」で、もう一度乗れます');
   if (game.rode) return say(game.bag ? '席の荷物を取りにもどる' : `${exitSide()}の「降り口」から降りる`);
   if (!input.looked && game.walked < 0.3) return say(touch.matches ? '右をなぞって見回す' : 'マウスか矢印キーで見回す');
   if (game.walked < 0.3) return say(touch.matches ? '左下のスティックで歩く' : 'W・A・S・D で歩く');
@@ -259,8 +266,19 @@ function hint(place: Place): { text: string; action: boolean } {
 const lampLook: Record<Lamp, { text: string; icon: string }> = {
   idle: { text: 'おすわりください', icon: 'M12 4a8 8 0 1 0 .01 0' },
   moving: { text: '席が回ります', icon: 'M19 12a7 7 0 1 1-2.2-5.1M17.5 2.5v5h-5' },
+  wait: { text: '着くまで、そのまま', icon: 'M8 5v14M16 5v14' },
   stand: { text: '立って降りられます', icon: 'M12 21V4M5 11l7-7 7 7' },
 };
+/** バスが今どうしているか */
+function busText(): string {
+  const { drive } = game;
+  const name = STOPS[drive.shownStop % STOPS.length];
+  if (drive.state === 'closing') return 'ドアが閉まります';
+  if (drive.state === 'ready') return '発車します';
+  if (drive.state === 'opening') return 'ドアが開きます';
+  if (drive.state === 'moving') return `${drive.timeLeft < 14 ? 'まもなく' : '次は'} ${name}`;
+  return `${STOPS[drive.stop % STOPS.length]} に停車中`;
+}
 function setText(id: string, text: string) {
   const el = $(id);
   if (el.textContent !== text) el.textContent = text;
@@ -309,6 +327,7 @@ let last = performance.now();
 let frames = 0;
 let fpsTime = 0;
 let slow = 0;
+let fpsText = '';
 let tick = 0;
 let bagWas = -1;
 let shadowEvery = quality.shadowEvery; // 影を計算し直す間かく（コマ）
@@ -323,6 +342,10 @@ renderer.setAnimationLoop((now) => {
   document.body.classList.toggle('still', game.phase !== 'walk' || topView);
   game.update(dt, topView && game.phase === 'walk' ? { x: 0, z: 0 } : input.move());
   const pos = game.pos;
+  bus.setDoors(game.drive.door);
+  bus.roll(game.drive.travelled);
+  bus.setNext(game.drive.shownStop);
+  outside.update(game.drive, topView ? BUS.zEnd / 2 : pos.z);
 
   // 輪が動いたぶんだけ、席と人を動かす
   game.rings.forEach((r, ring) => {
@@ -369,6 +392,8 @@ renderer.setAnimationLoop((now) => {
   const place = placeOf(pos);
   const wide = freeWidth(pos, showPeople ? [...obstaclesDoorsShut, ...standing()] : obstaclesDoorsShut);
   setText('place', game.phase === 'walk' && pos.x >= 0 ? `${placeNames[place]}　左右の広さ ${wide.toFixed(2)} m` : placeNames[place]);
+  setText('trip', busText());
+  setText('fps', `時速 ${Math.round(game.drive.speed * 3.6)} km　${fpsText}`);
   const h = hint(place);
   setText('hint', h.text);
   $<HTMLButtonElement>('hint').disabled = !h.action;
@@ -379,7 +404,7 @@ renderer.setAnimationLoop((now) => {
   fpsTime += real;
   if (fpsTime >= 1) {
     const fps = frames / fpsTime;
-    setText('fps', `毎秒 ${Math.round(fps)} コマ`);
+    fpsText = `毎秒 ${Math.round(fps)} コマ`;
     // 重いときは、まず影をへらし、それから絵の細かさを少しずつ下げる。文字の大きさは変わらない。
     slow = fps < (lite ? 32 : 40) ? slow + 1 : 0;
     if (slow >= 3 && shadowEvery < 12) {

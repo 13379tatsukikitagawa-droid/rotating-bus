@@ -22,7 +22,8 @@ p { margin: 0; }
   position: fixed; top: 16px; left: 16px;
   padding: 8px 14px; border-radius: 8px; background: var(--paper); pointer-events: none;
 }
-#place { font-weight: 700; }
+#trip { font-weight: 700; font-size: 18px; }
+#place { font-size: 14px; }
 #fps { font-size: 13px; }
 #loading {
   position: fixed; inset: 0; z-index: 2; display: grid; place-content: center; padding: 24px;
@@ -35,7 +36,7 @@ p { margin: 0; }
   padding: 8px 20px 8px 14px; border-radius: 8px;
   font-size: 22px; font-weight: 700; white-space: nowrap; pointer-events: none;
 }
-#lamp[data-lamp="idle"] { background: #fff; color: var(--ink); }
+#lamp[data-lamp="idle"], #lamp[data-lamp="wait"] { background: #fff; color: var(--ink); }
 #lamp[data-lamp="moving"] { background: #ff9a3d; color: #1d1206; }
 #lamp[data-lamp="stand"] { background: #4fdc8c; color: #06210f; }
 button {
@@ -60,7 +61,7 @@ kbd { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 400; }
 #stick { display: none; }
 
 @media (max-width: 760px) {
-  #lamp { top: 84px; font-size: 18px; }
+  #lamp { top: 108px; font-size: 18px; }
   button { padding: 0 10px; font-size: 14px; }
   #hint { font-size: 17px; }
   kbd { display: none; }
@@ -78,8 +79,8 @@ kbd { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 400; }
   button { touch-action: manipulation; }
   button:active { background: #dfe3e8; }
   #info { top: var(--t); left: var(--l); padding: 6px 12px; }
-  #place { font-size: 14px; }
-  #fps { font-size: 12px; }
+  #trip { font-size: 15px; }
+  #place, #fps { font-size: 12px; }
   #menu { display: block; position: fixed; top: var(--t); right: var(--r); min-height: 44px; font-size: 15px; }
   #tools {
     display: none; top: calc(var(--t) + 52px); right: var(--r); bottom: auto; left: auto;
@@ -99,7 +100,7 @@ kbd { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 400; }
     padding: 8px 14px; font-size: 19px; line-height: 1.35; border-radius: 16px; text-wrap: balance; word-break: auto-phrase;
   }
   #hint:disabled { min-height: 52px; font-size: 16px; font-weight: 700; }
-  #lamp { top: calc(var(--t) + 62px); left: var(--l); transform: none; font-size: 19px; }
+  #lamp { top: calc(var(--t) + 80px); left: var(--l); transform: none; font-size: 19px; }
   .still #stick { opacity: 0; pointer-events: none; } /* 歩けない間は、かくす */
   #tools button { background: #fff; }
   #tools button[aria-pressed="true"] { background: #14161a; }

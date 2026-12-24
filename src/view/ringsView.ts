@@ -10,7 +10,7 @@ import { S, fitText, sign, surface, FONT } from './materials';
 import { cut } from './quality';
 import { box, extrudeUp, mergeStatic, pipe } from './parts';
 
-const lampColors: Record<Lamp, number> = { idle: 0xf4f6ff, moving: 0xff8a1f, stand: 0x35d07a };
+const lampColors: Record<Lamp, number> = { idle: 0xf4f6ff, wait: 0xf4f6ff, moving: 0xff8a1f, stand: 0x35d07a };
 
 function ringShape(z: number, r: number) {
   const h = straightLength / 2;

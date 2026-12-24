@@ -1,16 +1,18 @@
 // 自分（プレイヤー）の動き：歩く、荷物を置く、すわる、運ばれる、立つ、降りる。
 // 画面には関係しないので、テストで最後まで動かせる。
-import { CROWD, LUGGAGE, PEOPLE, PLAYER, RING, RINGS } from '../config';
+import { CROWD, DOORS, DRIVE, LUGGAGE, PEOPLE, PLAYER, RING, RINGS, OUTSIDE } from '../config';
 import { luggageSlots } from './luggage';
 import { crowdObstacles } from './crowd';
-import { obstacles as busObstacles, placeOf } from './layout';
+import { Drive } from './drive';
+import { busObstacles as insideObstacles, obstacles as busObstacles, placeOf, sideWall } from './layout';
 import type { People, PlayerInfo } from './people';
 import { distanceToBag, distanceToWindow, isAtAisle, seatPlace, turnProgress, turnTime } from './seats';
-import { walk, type Obstacle, type Point } from './walk';
+import { walk, type Box, type Obstacle, type Point } from './walk';
 
 export type Phase = 'walk' | 'putBag' | 'turn' | 'sit' | 'seated' | 'rise' | 'takeBag';
 export type Action = 'putBag' | 'sit' | 'button' | 'rise' | 'takeBag';
-export type Lamp = 'idle' | 'moving' | 'stand';
+/** wait = 席は通路側に着いたが、バスがまだ止まっていない */
+export type Lamp = 'idle' | 'moving' | 'wait' | 'stand';
 
 export interface RingState {
   offset: number;
@@ -27,6 +29,8 @@ export interface BagSlot {
   z: number;
 }
 
+const box = (x0: number, x1: number, z0: number, z1: number): Box => ({ kind: 'box', x0, x1, z0, z1 });
+const shutDoors = [DOORS.board, DOORS.exit].map((d) => box(-sideWall, 0, d.zStart, d.zEnd));
 const FRONT_X = 0.6; // 席の前に立つときの x
 const smooth = (t: number) => t * t * t * (t * (6 * t - 15) + 10);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -39,6 +43,8 @@ export class Game {
   /** 見ている向き。入力（マウスなど）と共有する */
   look = { yaw: 0, pitch: 0 };
   rings: RingState[] = [];
+  /** バスの運転とドア */
+  drive = new Drive();
   seat: SeatRef | null = null;
   /** 荷物の置き場所。null なら手に持っている */
   bag: BagSlot | null = null;
@@ -50,10 +56,11 @@ export class Game {
 
   private t = 0;
   private wait = 0;
+  private clock = 0;
   private from = { x: 0, z: 0, eye: 0, yaw: 0, pitch: 0 };
   private hold = 0;
   /** すわったあと、まだ窓側へ行っていない */
-  private trip = false;
+  private toWindow = false;
   private slots: (number | null)[] = [];
 
   /** people を入れないと、ほかの乗客は動かない（席と荷物の場所だけが、うまっている） */
@@ -71,8 +78,9 @@ export class Game {
     this.bag = null;
     this.bagMove = 0;
     this.pressed = this.rode = false;
-    this.walked = this.t = this.wait = this.hold = 0;
-    this.trip = false;
+    this.walked = this.t = this.clock = this.wait = this.hold = 0;
+    this.toWindow = false;
+    this.drive.reset();
     this.lastFacing = null;
     this.slots = Array.from({ length: 20 }, (_, i) => ((LUGGAGE.emptySlots as readonly number[]).includes(i) ? null : 0));
     this.people?.reset();
@@ -89,9 +97,20 @@ export class Game {
 
   /** 立って、体がぶつかる物 */
   private solid(): Obstacle[] {
-    if (!this.people) return busObstacles;
-    const up = this.people.list.filter((p) => p.state !== 'sit' && p.state !== 'gone');
-    return [...busObstacles, ...crowdObstacles(up.map((p) => ({ ...p, seated: false })), 0.012)];
+    const { drive } = this;
+    const shut = drive.door < 0.98 ? shutDoors : [];
+    let fixed: Obstacle[] = [...busObstacles, ...shut];
+    if (drive.state === 'moving') {
+      // 走っている間：外の歩道のはしは、町といっしょに流れる
+      const z = drive.passed;
+      const out = this.pos.x < -sideWall;
+      fixed = out
+        ? [box(-sideWall, 60, -1e4, 1e4), box(-60, OUTSIDE.xMin, -1e4, 1e4), box(-60, 60, -1e4, OUTSIDE.zMin + z), box(-60, 60, OUTSIDE.zMax + z, 1e4)]
+        : [...insideObstacles, ...shut];
+    }
+    if (!this.people) return fixed;
+    const up = this.people.list.filter((p) => p.state !== 'sit' && p.state !== 'gone' && Math.abs(p.z - this.pos.z) < 3);
+    return [...fixed, ...crowdObstacles(up.map((p) => ({ ...p, seated: false })), 0.012)];
   }
 
   /** 席の前（立つ場所）に、ほかの人がいないか */
@@ -110,7 +129,8 @@ export class Game {
       onFoot: phase !== 'seated' && !(moving && this.pos.x > FRONT_X + 0.05),
       seat: this.seat,
       pressed: this.pressed && phase === 'seated',
-      trip: this.trip && !this.pressed,
+      placed: this.phase === 'seated' && this.arrived(),
+      toWindow: this.toWindow && !this.pressed,
       hold: moving ? this.seat!.ring : busy ? this.bag!.ring : null,
       rode: this.rode,
     };
@@ -133,7 +153,8 @@ export class Game {
   /** 今できること。いつも1つだけ。 */
   action(): Action | null {
     if (this.phase === 'seated') {
-      if (!this.pressed) return 'button';
+      // 始まりの停留所では、発車するまで押さない
+      if (!this.pressed) return this.drive.stop === 0 && this.drive.state !== 'moving' ? null : 'button';
       return this.lamp(this.seat!.ring) === 'stand' && this.frontFree() ? 'rise' : null;
     }
     if (this.phase !== 'walk') return null;
@@ -149,7 +170,7 @@ export class Game {
   /** 輪についているランプの色。ほかの人のためのお知らせも入る */
   ringLamp(ring: number): Lamp {
     const mine = this.lamp(ring);
-    return mine === 'idle' ? (this.people?.lamp(ring) ?? mine) : mine;
+    return mine === 'idle' ? (this.people?.lamp(ring, this.drive) ?? mine) : mine;
   }
 
   /** 自分の席のランプ。白＝待機、オレンジ＝動く、緑＝立ってよい */
@@ -157,8 +178,8 @@ export class Game {
     const r = this.rings[ring];
     if (r.move) return 'moving';
     if (this.seat?.ring === ring && this.phase === 'seated') {
-      if (this.pressed) return this.arrived() ? 'stand' : 'moving';
-      if (this.trip) return 'moving';
+      if (this.pressed) return !this.arrived() ? 'moving' : this.drive.exitOpen ? 'stand' : 'wait';
+      if (this.toWindow) return 'moving';
     }
     if (this.seat?.ring === ring && this.phase === 'rise') return 'stand';
     return 'idle';
@@ -210,8 +231,32 @@ export class Game {
     // 止まりかけなら、止まってから update() が続きを回す
   }
 
+  /** ドアが閉まるときに、じゃまになる所に立っている */
+  get atDoor(): boolean {
+    const { x, z } = this.pos;
+    return this.phase === 'walk' && x > -0.37 && x < 0.17 && z > DOORS.board.zStart - 0.2 && z < DOORS.exit.zEnd + 0.2;
+  }
+  get outside(): boolean {
+    return placeOf(this.pos) === 'outside';
+  }
+  /** 自分が外にいて、バスはもう見えない所まで行った */
+  get busGone(): boolean {
+    return this.outside && this.drive.state === 'moving' && this.drive.passed > DRIVE.hideAfter;
+  }
+
+  private runBus(dt: number) {
+    const others = this.people ? this.people.boarded(this.drive) : this.clock > PEOPLE.startWait;
+    // 降車ボタンを押した自分が降りるまで、バスは待つ
+    const ready = others && !(this.pressed && !this.outside);
+    this.drive.update(dt, ready, this.atDoor);
+    // 外にいる自分は、町といっしょに後ろへ流れる（＝バスが走り去る）
+    if (this.outside && this.drive.state === 'moving') this.pos = { x: this.pos.x, z: this.pos.z + this.drive.speed * dt };
+  }
+
   update(dt: number, move: Point) {
     this.t += dt;
+    this.clock += dt;
+    if (!this.busGone) this.runBus(dt);
     this.rings.forEach((r) => {
       if (!r.move) return;
       r.move.t += dt;
@@ -221,8 +266,8 @@ export class Game {
     });
 
     this.hold = Math.max(0, this.hold - dt);
-    if (this.people) {
-      this.people.update(dt, this.rings, this.info());
+    if (this.people && !this.busGone) {
+      this.people.update(dt, this.rings, this.info(), this.drive);
       // 通る人の道をふさいでいたら、そっと横へ寄る
       const way = this.people.makeWay;
       if (way && this.phase === 'walk') {
@@ -232,7 +277,13 @@ export class Game {
     }
 
     if (this.phase === 'walk') {
-      if (!move.x && !move.z) return;
+      if (!move.x && !move.z) {
+        // ドアの所で止まったら、じゃまにならない所へそっと進む（降りた人は歩道の奥へ、乗っている人は通路へ）
+        const out = this.outside || (this.atDoor && this.rode);
+        const dir = out && this.pos.x > PLAYER.clearOfDoor ? -1 : this.atDoor ? 1 : 0;
+        if (dir) this.pos = walk(this.pos, dir * PEOPLE.nudgeSpeed * dt, 0, PLAYER.radius, this.solid());
+        return;
+      }
       const step = PLAYER.walkSpeed * dt;
       const next = walk(this.pos, move.x * step, move.z * step, PLAYER.radius, this.solid());
       this.walked += Math.hypot(next.x - this.pos.x, next.z - this.pos.z);
@@ -282,7 +333,7 @@ export class Game {
       if (p >= 1) {
         if (this.phase === 'sit') {
           [this.phase, this.wait] = ['seated', RING.waitBeforeTurn];
-          this.trip = true;
+          this.toWindow = true;
         }
         else {
           this.phase = 'walk';
@@ -294,13 +345,13 @@ export class Game {
       const r = this.rings[ring];
       if (this.pressed) {
         if (!r.move && !this.arrived()) this.goToBag();
-      } else if (this.trip) {
+      } else if (this.toWindow) {
         this.wait -= dt;
         const far = distanceToWindow(ring, seat, r.offset);
         if (this.wait > 0 || r.move || this.people?.locked(ring)) {
           // 待つ
-        } else if (Math.sin(place.yaw) > 0.99) this.trip = false; // 窓側に着いた
-        else if (!this.people?.wanted(ring)) r.move = { from: r.offset, distance: far, t: 0 };
+        } else if (Math.sin(place.yaw) > 0.99) this.toWindow = false; // 窓側に着いた
+        else if (!this.drive.arriving) r.move = { from: r.offset, distance: far, t: 0 };
       }
       this.pos = head;
       // 席が回ったぶんだけ、視界もいっしょに回す

@@ -1,13 +1,15 @@
 // 乗客の動き：降りる、乗る、よける、席をゆずる。画面には関係しない。
 //
 // 順番のきまり
+//  0. ドアが開いている間だけ乗り降りする。席をゆずるのは走っている間、降りる人の席を回すのは着く前
 //  1. 降りる人が先。乗る人は、通路とドアが空くまで外で待つ
 //  2. 空いた席は、先にゆずる人 → 長く立っている人 の順にすわる
 //  3. 自分（プレイヤー）がすわるまで、2つの輪のどちらかには、いつもすわれる席を通路側に残す
 //  4. 立ち上がる人・すわる人がいる間は、その輪を回さない
-import { CROWD, DOORS, FARE, PEOPLE, PLAYER, RINGS } from '../config';
+import { CROWD, DOORS, DRIVE, FARE, PEOPLE, PLAYER, RINGS } from '../config';
 import { personBody, solve, type Body } from './bodies';
 import { placeCrowd } from './crowd';
+import type { Drive } from './drive';
 import { busObstacles, sideWall } from './layout';
 import { luggageSlots } from './luggage';
 import { bestStop, canAlight, isAtAisle, seatPlace } from './seats';
@@ -42,7 +44,7 @@ export interface Person extends Point {
   ring: number;
   seat: number;
   home: Home | null;
-  /** この停留所で降りる */
+  /** 次の停留所（止まっているときは、今の停留所）で降りる */
   off: boolean;
   wantsSeat: boolean;
   priority: boolean;
@@ -79,8 +81,10 @@ export interface PlayerInfo extends Point {
   seat: { ring: number; seat: number } | null;
   /** 降車ボタンを押した */
   pressed: boolean;
+  /** 自分の席が、もう立って降りられる所にある */
+  placed: boolean;
   /** 自分の席が窓側へ行く番で、まだ着いていない */
-  trip: boolean;
+  toWindow: boolean;
   /** この輪は、自分のために回さないでほしい */
   hold: number | null;
   rode: boolean;
@@ -118,8 +122,12 @@ export class People {
   reserved: number[] = [];
   log: Log[] = [];
   time = 0;
-  /** だれも動いておらず、輪も止まっている時間（秒） */
-  private calm = 0;
+  /** 次の停留所で待っている人 */
+  private next: Person[] = [];
+  /** 席にすわる姿の人形がある人（席をゆずってもらえる人） */
+  private canSit = new Set<number>();
+  private lastStop = 0;
+  private onRoad = false;
   /** 自分が席の前にいて、降りる人が立てない時間（秒） */
   blockedByMe = 0;
   /** 自分が道をふさいでいるとき、よけるとよい向き（長さ1）。ふさいでいなければ null */
@@ -137,7 +145,7 @@ export class People {
     const placed = placeCrowd();
     this.lastWay = null;
     this.wayTime = 0;
-    this.time = this.rest = this.blockedByMe = this.calm = 0;
+    this.time = this.rest = this.blockedByMe = this.lastStop = 0;
     this.log = [];
     this.freeHomes = [];
     this.reserved = [...CROWD.emptySeats];
@@ -170,11 +178,18 @@ export class People {
       p.priority = i % 3 === 1 && i / 3 < PEOPLE.priority;
       p.waited = 60 - i * 5;
     }
-    // 外で待つ人
-    for (let i = 0; i < PEOPLE.boarding; i++) {
-      const q = queueSpot(i);
-      this.list.push(this.make(this.list.length, { ...q, yaw: FACE_RING }, 'queue', -1, -1));
+    // 始まりの停留所で乗る人：立つ場所が決まっている。奥の人から乗る
+    const early = stay.filter((p) => !p.wantsSeat).filter((_, i) => i % 2 === 0).slice(0, PEOPLE.boarding);
+    early.forEach((p, i) => Object.assign(p, { ...queueSpot(i), yaw: FACE_RING, state: 'queue' }));
+    // 次の停留所で乗る人
+    this.next = [];
+    // 乗れるのは、立っていた人が降りて空く場所のぶんだけ
+    for (let i = 0; i < Math.min(PEOPLE.boarding, PEOPLE.offStanding); i++) {
+      const p = this.make(this.list.length, { ...queueSpot(i), yaw: FACE_RING }, 'gone', -1, -1);
+      this.list.push(p);
+      this.next.push(p);
     }
+    this.canSit = new Set(this.list.filter((p) => p.wantsSeat || (p.off && p.state === 'sit')).map((p) => p.id));
   }
 
   private readonly myslots = [5, 15];
@@ -194,8 +209,12 @@ export class People {
   leaving = () => this.list.filter((p) => p.off && p.state !== 'sit' && p.state !== 'gone' && p.state !== 'stand' && inside(p));
   /** 席へ向かっている人 */
   private seating = () => this.list.filter((p) => p.goal === 'seat' && ['walk', 'put', 'turn', 'lower'].includes(p.state));
-  /** 全員が落ち着いたか */
-  settled = () => this.time > PEOPLE.startWait && this.calm > 1;
+  /** 乗り降りが終わって、ドアを閉めてよいか */
+  boarded(drive: Drive): boolean {
+    if (this.time < PEOPLE.startWait || this.leaving().length) return false;
+    if (drive.stop > 0 && this.list.some((p) => p.off && p.state !== 'gone')) return false;
+    return !this.list.some((p) => p.state === 'queue' || (p.goal === 'boardTap' && (p.state === 'walk' || p.state === 'tap')));
+  }
 
   taken(ring: number, seat: number): boolean {
     return this.list.some((p) => p.ring === ring && p.seat === seat);
@@ -206,9 +225,9 @@ export class People {
     return this.list.some((p) => p.ring === ring && p.state !== 'sit');
   }
 
-  /** この輪に、降りたい人がいるか */
-  wanted(ring: number): boolean {
-    return this.time > PEOPLE.startWait && this.list.some((p) => p.ring === ring && p.off && p.state === 'sit');
+  /** この輪を、次に降りる人のために回すか */
+  wanted(ring: number, drive: Drive): boolean {
+    return drive.arriving && this.list.some((p) => p.ring === ring && p.off && p.state === 'sit');
   }
 
   /** 席 (ring, seat) の前に、立てる広さがあるか */
@@ -224,27 +243,26 @@ export class People {
 
   // ---------- 進行 ----------
 
-  update(dt: number, rings: RingMove[], me: PlayerInfo) {
+  update(dt: number, rings: RingMove[], me: PlayerInfo, drive: Drive) {
     this.rest += dt;
     const step = 1 / 60;
     while (this.rest >= step - 1e-9) {
       this.rest -= step;
-      this.step(step, rings, me);
+      this.step(step, rings, me, drive);
     }
   }
 
-  private step(dt: number, rings: RingMove[], me: PlayerInfo) {
+  private step(dt: number, rings: RingMove[], me: PlayerInfo, drive: Drive) {
     this.time += dt;
     if (me.seat) this.reserved = this.reserved.filter((n) => n === me.seat!.ring * 10 + me.seat!.seat);
     else if (me.rode) this.reserved = [];
     this.makeWay = null;
     const before = this.blockedByMe;
-    if (this.time > PEOPLE.startWait) this.direct(rings, me);
+    if (this.time > PEOPLE.startWait) this.direct(rings, me, drive);
     if (this.blockedByMe === before) this.blockedByMe = 0;
     if (this.blockedByMe > 1) this.makeWay = { x: -1, z: 0 };
 
-    const still = rings.every((r) => !r.move) && this.list.every((p) => ['sit', 'stand', 'gone'].includes(p.state) && !(p.off && p.state !== 'gone'));
-    this.calm = still ? this.calm + dt : 0;
+    this.street(dt, drive);
 
     const was = this.list.map((p) => ({ x: p.x, z: p.z }));
     for (const p of this.list) this.act(p, dt, rings, me);
@@ -261,11 +279,55 @@ export class People {
     });
   }
 
+  /** 外にいる人は、バスが走ると町といっしょに後ろへ流れる */
+  private street(dt: number, drive: Drive) {
+    this.onRoad = drive.state === 'moving';
+    if (drive.state === 'moving') {
+      if (this.lastStop !== drive.stop) {
+        // 前の停留所を出た：次に降りる人と、待つ人を決める
+        this.lastStop = drive.stop;
+        this.plan();
+      }
+      const shift = drive.speed * dt;
+      for (const p of this.list)
+        if (p.state === 'walk' && p.goal === 'leave' && p.x < -0.3) {
+          p.z += shift;
+          for (const q of p.path) q.z += shift;
+        }
+    }
+    // 近づいてきた停留所で、待っている人が見え始める
+    if (this.next.length && (drive.state === 'moving' ? drive.remaining < 85 : this.lastStop !== drive.stop)) {
+      for (const p of this.next) p.state = 'queue';
+      this.next = [];
+    }
+    if (drive.state === 'moving') {
+      this.waiting().forEach((p, i) => {
+        const q = queueSpot(i);
+        Object.assign(p, { x: q.x, z: q.z - drive.remaining, yaw: FACE_RING });
+      });
+    }
+  }
+  private waiting = () => this.list.filter((p) => p.state === 'queue');
+
+  /** その先の停留所で降りる人と、乗る人。降りた人の人形を、別の乗客としてもう一度使う */
+  private plan() {
+    const away = this.list.filter((p) => p.state === 'gone');
+    const sitters = this.list.filter((p) => p.state === 'sit' && this.canSit.has(p.id)).slice(0, 3);
+    const standers = this.list.filter((p) => p.state === 'stand' && !p.wantsSeat).sort((a, b) => b.waited - a.waited);
+    for (const p of [...sitters, ...standers.slice(0, PEOPLE.offStanding)]) p.off = true;
+    const room = this.freeHomes.length + Math.min(PEOPLE.offStanding, standers.length);
+    this.next = away.slice(0, Math.min(PEOPLE.boarding, room));
+    this.next.forEach((p, i) => {
+      const fresh = this.make(p.id, { ...queueSpot(i), yaw: FACE_RING }, 'gone', -1, -1);
+      Object.assign(p, fresh, { wantsSeat: this.canSit.has(p.id) });
+    });
+  }
+
   /** だれが次に動くか、輪をどう回すかを決める */
-  private direct(rings: RingMove[], me: PlayerInfo) {
+  private direct(rings: RingMove[], me: PlayerInfo, drive: Drive) {
     // 立っていて降りる人
     for (const p of this.list)
-      if (p.off && p.state === 'stand') {
+      if (drive.exitOpen && p.off && p.state === 'stand') {
         this.freeHomes.push(p.home!);
         p.home = null;
         this.go(p, 'exitTap', [{ x: PEOPLE.aisleX, z: Math.min(6.7, Math.max(5.3, p.z)) }, TAP.exit]);
@@ -274,24 +336,32 @@ export class People {
     rings.forEach((r, ring) => this.keepSeat(ring, r, me));
     rings.forEach((r, ring) => {
       if (r.move || this.locked(ring) || me.hold === ring) return;
-      if (me.seat?.ring === ring && me.pressed) return; // 自分が降りるのを待つ
-      const riders = this.list.filter((p) => p.ring === ring && p.off && p.state === 'sit');
+      const mine = me.seat?.ring === ring && me.pressed; // 自分が降りるまで、この輪は回さない
+      if (mine && !me.placed) return;
+      const riders = drive.arriving ? this.list.filter((p) => p.ring === ring && p.off && p.state === 'sit') : [];
       if (riders.length) {
         const info = riders.map((p) => ({ seat: p.seat, bagZ: this.bagZ(p) }));
         const ready = riders.filter((_, i) => canAlight(ring, info[i], r.offset));
-        for (const p of ready) {
+        if (!drive.exitOpen) {
+          // 着く前：いちばん多くの人が降りられる向きにしておく
+          if (!mine && this.mayTurn(ring, rings, me)) this.turn(r, bestStop(ring, r.offset, info));
+          return;
+        }
+        // 乗ってきた人が通路にいる間は、立たずに待つ（せまい所で向き合わないように）
+        const coming = this.list.some((p) => (p.goal === 'home' || p.goal === 'boardTap') && ['walk', 'tap'].includes(p.state) && p.x < 0.75);
+        for (const p of coming ? [] : ready) {
           if (!this.frontClear(p.z, me)) continue;
           p.state = 'rise';
           p.t = 0;
           this.log.push({ t: this.time, id: p.id, what: 'rise' });
         }
-        if (!ready.length && this.mayTurn(ring, rings, me)) this.turn(r, bestStop(ring, r.offset, info));
+        if (!ready.length && !mine && this.mayTurn(ring, rings, me)) this.turn(r, bestStop(ring, r.offset, info));
         return;
       }
-      if (me.seat?.ring === ring && me.trip) return; // 自分が窓側へ行く番
-      this.offerSeat(ring, r, me, this.mayTurn(ring, rings, me));
+      if (mine || (me.seat?.ring === ring && me.toWindow)) return; // 自分が窓側へ行く番
+      this.offerSeat(ring, r, me, this.mayTurn(ring, rings, me), drive.timeLeft > DRIVE.offerUntil);
     });
-    this.board();
+    if (drive.state === 'open') this.board();
   }
 
   /** 自分用の席が窓側へ行ってしまったら、今、通路側で空いている席に取りかえる */
@@ -322,16 +392,15 @@ export class People {
   }
 
   /** 空いた席を、立っている人にゆずる */
-  private offerSeat(ring: number, r: RingMove, me: PlayerInfo, mayTurn: boolean) {
+  private offerSeat(ring: number, r: RingMove, me: PlayerInfo, mayTurn: boolean, offer: boolean) {
     const free = Array.from({ length: RINGS[ring].seats }, (_, i) => i).filter((i) => !this.taken(ring, i));
     const open = free.filter((i) => !this.reserved.includes(ring * 10 + i) && !(me.seat?.ring === ring && me.seat.seat === i));
     const kept = free.filter((i) => this.reserved.includes(ring * 10 + i) && !me.seat);
     const next = this.list
       .filter((p) => p.wantsSeat && p.state === 'stand')
       .sort((a, b) => Number(b.priority) - Number(a.priority) || b.waited - a.waited)[0];
-    const waitingOff = this.list.some((p) => p.off && p.state !== 'gone' && p.state !== 'sit' && inside(p));
-    if (open.length && next) {
-      if (waitingOff || this.seating().some((p) => p.ring === ring) || this.seating().length > 1) return;
+    if (offer && open.length && next) {
+      if (this.leaving().length || this.seating().some((p) => p.ring === ring) || this.seating().length > 1) return;
       // もう片方の輪に自分がすわれるなら、自分用の席とも取りかえてよい
       const near = (mayTurn ? [...open, ...kept] : open).filter((i) => isAtAisle(ring, i, r.offset));
       if (!near.length) return mayTurn ? this.turn(r, untilAisle(ring, open, r.offset)) : undefined;
@@ -356,15 +425,15 @@ export class People {
 
   /** 外の人が、1人ずつ乗る */
   private board() {
-    const queue = this.list.filter((p) => p.state === 'queue');
-    if (!queue.length || !this.freeHomes.length) return;
+    const queue = this.waiting();
+    if (!queue.length || (!queue[0].home && !this.freeHomes.length)) return;
     // 降りる人が先。席へ向かう人がいる間も、通路をふさがない
     if (this.leaving().length || this.seating().length) return;
     if (this.list.some((p) => p.goal === 'boardTap' && p.state !== 'stand')) return;
     // 奥の場所から入ってもらう
     this.freeHomes.sort((a, b) => b.x - a.x);
     const p = queue[0];
-    p.home = this.freeHomes.shift()!;
+    p.home ??= this.freeHomes.shift()!;
     this.go(p, 'boardTap', [{ x: -0.62, z: boardZ - 0.05 }, { x: 0.1, z: boardZ - 0.05 }, TAP.board]);
   }
 
@@ -436,6 +505,7 @@ export class People {
       return;
     }
     if (p.state === 'queue') {
+      if (this.onRoad) return; // まだ先の停留所にいる
       const i = this.list.filter((q) => q.state === 'queue').indexOf(p);
       const q = queueSpot(i);
       const d = Math.hypot(q.x - p.x, q.z - p.z);
@@ -605,7 +675,7 @@ export class People {
 
   /** 体の重なりを直す */
   private keepApart(me: PlayerInfo) {
-    const active = this.list.filter((p) => p.state !== 'sit' && p.state !== 'gone');
+    const active = this.list.filter((p) => p.state !== 'sit' && p.state !== 'gone' && Math.abs(p.z - 5) < 14);
     const ease = (p: Person) => (p.state === 'stand' ? 1 : p.state === 'walk' ? 0.55 : p.state === 'queue' ? 0.4 : 0);
     const bodies = active.map((p) => {
       const b = personBody(p, ease(p));
@@ -621,9 +691,9 @@ export class People {
   }
 
   /** 輪のランプ */
-  lamp(ring: number): 'idle' | 'moving' | 'stand' | null {
+  lamp(ring: number, drive: Drive): 'idle' | 'moving' | 'stand' | null {
     if (this.list.some((p) => p.ring === ring && p.off && (p.state === 'rise' || p.state === 'take'))) return 'stand';
-    return this.wanted(ring) ? 'moving' : null;
+    return this.wanted(ring, drive) ? 'moving' : null;
   }
 }
 

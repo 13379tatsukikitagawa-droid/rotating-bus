@@ -1,10 +1,10 @@
 // バスの車体と車内。寸法は config.ts と layout.ts から受け取る。
 import * as THREE from 'three';
-import { AISLE, BUS, DOORS, DRIVER, FARE, PARTITION, SOFA, STANDING, STOP_NAME, WHEELCHAIR } from '../config';
+import { AISLE, BUS, DOORS, DRIVER, FARE, PARTITION, SOFA, STANDING, STOPS, WHEELCHAIR } from '../config';
 import { endWall, leftWallParts, partitions, sideWall } from '../sim/layout';
 import { buildFare } from './fareView';
 import { FONT, S, fitText, sign, type Surface } from './materials';
-import { box, pipe } from './parts';
+import { box, mergeStatic, pipe } from './parts';
 
 const { width: W, height: H, zEnd: Z } = BUS;
 const SILL = 0.82; // 窓の下
@@ -69,10 +69,21 @@ function floorShade(ax: number, az: number, bx: number, bz: number, sx: number, 
   return m;
 }
 
+const TYRE = 0.44; // タイヤの半径（仮の値）
+
 export interface BusView {
   group: THREE.Group;
   /** 上から見るときに消す物（天井など） */
   roof: THREE.Group;
+  /** 走った長さに合わせて、タイヤを回す */
+  roll(length: number): void;
+  /** 動くドアとタイヤ */
+  leaves: THREE.Group;
+  /** 1 = 開いている、0 = 閉まっている */
+  setDoors(open: number): void;
+  /** 前の画面。次の停留所の名前が出る */
+  screen: THREE.Group;
+  setNext(stop: number): void;
 }
 
 export function buildBus(): BusView {
@@ -170,6 +181,8 @@ export function buildBus(): BusView {
   }
 
   // ---------- ドア ----------
+  const leaves = new THREE.Group();
+  const slides: { leaf: THREE.Group; way: number }[] = [];
   const doors: [{ zStart: number; zEnd: number }, string, number][] = [
     [DOORS.board, '乗り口', DOORS.board.zStart - 1.0],
     [DOORS.exit, '降り口', DOORS.exit.zEnd],
@@ -182,21 +195,59 @@ export function buildBus(): BusView {
     t.rotation.y = Math.PI / 2;
     t.position.set(0.004, (DOORS.height + H) / 2, (d.zStart + d.zEnd) / 2);
     top(t);
-    // 外へずれて開いた、ガラスのドア
+    // ガラスのドア。閉まるときは、横へすべってから、車体のみぞに入る
     const x = -sideWall - 0.045;
     const [a, b] = [leafZ + 0.01, leafZ + 0.99];
     const f = 0.05;
-    add(
+    const leaf = new THREE.Group();
+    leaf.add(
       box(x - 0.015, x + 0.015, -0.03, 0.06, a, b, S.plastic),
       box(x - 0.015, x + 0.015, DOORS.height - f, DOORS.height, a, b, S.plastic),
       box(x - 0.015, x + 0.015, 0.06, DOORS.height - f, a, a + f, S.plastic),
       box(x - 0.015, x + 0.015, 0.06, DOORS.height - f, b - f, b, S.plastic),
       box(x - 0.004, x + 0.004, 0.06, DOORS.height - f, a + f, b - f, S.glass, 0, false),
     );
+    const moved = mergeStatic(leaf);
+    leaves.add(moved);
+    slides.push({ leaf: moved, way: d.zStart - leafZ });
     // ドアの横の手すり
     for (const z of [d.zStart - 0.03, d.zEnd + 0.03])
       if (Math.abs(z - 6) > 0.2) add(pipe([[0, 0.75, z], [0.05, 0.75, z], [0.05, 1.5, z], [0, 1.5, z]], 0.014, S.steel, 0.025));
   }
+
+  // ---------- タイヤと車体の下 ----------
+  // タイヤの箱がない未来の車体なので、タイヤは車体の外がわだけに見せる
+  const wheels: THREE.Group[] = [];
+  const road = ground - 0.15;
+  const axleY = road + TYRE;
+  add(box(0.15, W - 0.15, ground - 0.06, ground + 0.03, -endWall + 0.15, Z + endWall - 0.15, S.rubber, 0, false));
+  for (const side of [-1, 1])
+    for (const z of [2.6, 8.1]) {
+      const face = side < 0 ? -sideWall : W + sideWall;
+      const turn = (geo: THREE.BufferGeometry) => geo.rotateZ((-side * Math.PI) / 2);
+      // 車体の、丸くくりぬいた所（黒い丸）
+      const low = Math.asin((ground + 0.02 - axleY) / (TYRE + 0.07));
+      const arch = new THREE.Mesh(new THREE.CircleGeometry(TYRE + 0.07, 32, low, Math.PI - 2 * low), S.rubber.material);
+      arch.rotation.y = (side * Math.PI) / 2;
+      arch.position.set(face + side * 0.004, axleY, z);
+      add(arch, box(side < 0 ? face + 0.02 : face - 0.25, side < 0 ? face + 0.25 : face - 0.02, road + 0.005, ground + 0.02, z - 0.27, z + 0.27, S.rubber, 0, false));
+      const w = new THREE.Group();
+      w.add(new THREE.Mesh(turn(new THREE.CylinderGeometry(TYRE, TYRE, 0.03, 36)), S.tyre.material));
+      w.add(new THREE.Mesh(turn(new THREE.CylinderGeometry(0.24, 0.27, 0.036, 28)), S.shell.material));
+      w.add(new THREE.Mesh(turn(new THREE.CylinderGeometry(0.08, 0.1, 0.05, 20)), S.plastic.material));
+      for (let i = 0; i < 8; i++) {
+        const nut = new THREE.Mesh(turn(new THREE.CylinderGeometry(0.018, 0.018, 0.05, 8)), S.plastic.material);
+        nut.position.set(0, Math.sin((i * Math.PI) / 4) * 0.165, Math.cos((i * Math.PI) / 4) * 0.165);
+        w.add(nut);
+      }
+      const wheelAt = mergeStatic(w);
+      wheelAt.position.set(face + side * 0.018, axleY, z);
+      wheels.push(wheelAt);
+      leaves.add(wheelAt);
+    }
+  // 後ろの赤いランプ
+  for (const x of [0.02, W - 0.16]) add(box(x, x + 0.14, 0.5, 0.82, Z + endWall - 0.01, Z + endWall + 0.012, S.tailLamp, 0.01, false));
+  const roll = (length: number) => wheels.forEach((w) => (w.rotation.x = -(length / TYRE) % (Math.PI * 2)));
 
   // ---------- 運転席 ----------
   add(box(DRIVER.xStart, W, 0, 0.72, 0.02, 0.42, S.plastic, 0.04));
@@ -239,15 +290,17 @@ export function buildBus(): BusView {
   // 運転席と通路のあいだの、低いとびらと透明な板
   add(box(DRIVER.xStart, DRIVER.xStart + 0.025, 0.05, 0.95, 1.25, DRIVER.zEnd - 0.03, S.partition, 0.008));
   // 次のバス停を出す画面と、運賃の表
-  const next = sign(0.62, 0.22, (c, w, h) => {
+  const nextSigns = STOPS.map((name) => sign(0.62, 0.22, (c, w, h) => {
     c.fillStyle = '#0d1a2b';
     c.fillRect(0, 0, w, h);
     c.fillStyle = '#ffd98a';
     fitText(c, '次は', w * 0.13, h * 0.3, h * 0.24, w * 0.22);
     c.fillStyle = '#fff';
-    fitText(c, STOP_NAME, w / 2, h * 0.64, h * 0.4, w * 0.92);
-  }, true);
-  next.position.set(0.5, 2.1, 0.372);
+    fitText(c, name, w / 2, h * 0.64, h * 0.4, w * 0.92);
+  }, true));
+  const screen = new THREE.Group();
+  screen.add(...nextSigns);
+  screen.position.set(0.5, 2.1, 0.372);
   const table = sign(0.42, 0.22, (c, w, h) => {
     c.fillStyle = '#101317';
     c.fillRect(0, 0, w, h);
@@ -263,7 +316,7 @@ export function buildBus(): BusView {
     }
   }, true);
   table.position.set(1.06, 2.1, 0.372);
-  top(box(0.17, 0.83, 1.97, 2.23, 0.3, 0.37, S.plastic, 0.012), box(0.83, 1.29, 1.97, 2.23, 0.3, 0.37, S.plastic, 0.012), next, table);
+  top(box(0.17, 0.83, 1.97, 2.23, 0.3, 0.37, S.plastic, 0.012), box(0.83, 1.29, 1.97, 2.23, 0.3, 0.37, S.plastic, 0.012), table);
   for (const x of [0.3, 0.7, 1.06]) top(pipe([[x, 2.2, 0.33], [x, H, 0.33]], 0.012));
 
   // ---------- 仕切りと手すり ----------
@@ -318,5 +371,12 @@ export function buildBus(): BusView {
   );
 
   group.add(roof);
-  return { group, roof };
+  const setDoors = (open: number) => {
+    const k = 1 - open;
+    const slide = Math.min(1, k / 0.85);
+    const smooth = slide * slide * (3 - 2 * slide);
+    for (const { leaf, way } of slides) leaf.position.set(Math.max(0, (k - 0.85) / 0.15) * 0.05, 0, smooth * way);
+  };
+  const setNext = (stop: number) => nextSigns.forEach((m, i) => (m.visible = i === stop % STOPS.length));
+  return { group, roof, leaves, roll, setDoors, screen, setNext };
 }

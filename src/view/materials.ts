@@ -147,6 +147,8 @@ export const S = {
   road: surface(COLORS.road, 0.95, { map: terrazzo }, 0.7),
   tactile: surface(0x80672a, 0.8),
   lamp: surface(0xffffff, 0.5, { emissive: 0xffe6c4, emissiveIntensity: 1.5 }),
+  tyre: surface(0x25262a, 0.9),
+  tailLamp: surface(0xb3202a, 0.4, { emissive: 0xd8202c, emissiveIntensity: 0.9 }),
   strap: surface(0xe9e7e0, 0.45),
   belt: surface(0x55585c, 0.8),
   redPlastic: surface(0x8d1722, 0.35, { emissive: 0x8d1722, emissiveIntensity: 0.35 }),

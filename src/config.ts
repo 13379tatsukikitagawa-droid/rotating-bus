@@ -86,6 +86,7 @@ export const PLAYER = {
   sitTime: 1.0, // 腰をおろす時間（秒）
   reach: 0.6, // 席に手がとどく距離
   walkSpeed: 1.1,
+  clearOfDoor: -1.45, // 降りたあと、ここまではなれれば、ほかの人のじゃまにならない x
   start: { x: 0.4, z: 9.7, yaw: 0 }, // 通路のいちばん後ろ。前（運転席のほう）を向く
   mouseSpeed: 0.0024, // ラジアン／ピクセル
   keyTurnSpeed: 1.6, // ラジアン／秒
@@ -105,7 +106,23 @@ export const FARE = {
   price: 210, // 円。架空の運賃
 } as const;
 
-export const STOP_NAME = 'さくら公園前'; // 架空のバス停
+// 架空のバス停。順番に回る
+export const STOPS = ['もみじ通り', 'さくら公園前', 'ひだまり病院前', 'みどり橋'] as const;
+
+// バスの走り方とドア（どれも仮の値）
+export const DRIVE = {
+  speed: 8.3, // 町の中での速さ（メートル／秒）。時速30km
+  ramp: 10, // 発車してからこの速さになるまで、止まり始めてから止まるまで（秒）
+  firstLeg: 55, // 始まりの停留所から、次の停留所まで（秒）
+  nextLeg: 70, // その先の、停留所から停留所まで（秒）
+  doorTime: 2, // ドアが開く・閉まる時間（秒）
+  waitToClose: 1.2, // 乗り降りが終わってから、ドアを閉め始めるまで（秒）
+  waitToGo: 1, // ドアが閉まってから、発車するまで（秒）
+  waitToOpen: 0.7, // 止まってから、ドアが開き始めるまで（秒）
+  prepare: 30, // 着くこの秒数前から、降りる人の席を通路側へ回す（1周に約25秒かかる）
+  offerUntil: 38, // 着くこの秒数前になったら、もう席をゆずり始めない
+  hideAfter: 100, // 降りたあと、バスがこの長さだけ遠くへ行ったら、計算を止める（メートル）
+} as const;
 
 export const CROWD = {
   total: 38, // 自分を入れた人数（運転手は入れない）。席が2つ空いていて、全部うまると40人
@@ -118,7 +135,7 @@ export const CROWD = {
 
 // 乗客の動き（段階3）
 export const PEOPLE = {
-  startWait: 4, // 始まってから、降りる人が動き出すまで（秒）
+  startWait: 4, // 始まってから、外の人が乗り始めるまで（秒）
   walkSpeed: 0.8, // 混んだ車内なので、ゆっくり
   yieldSpeed: 0.45, // よける速さ
   yieldReach: 0.8, // 近づいてくる人に気づく距離
@@ -134,7 +151,7 @@ export const PEOPLE = {
   offStanding: 3, // 降りる、立っている人の数
   wantSeat: 6, // 次にすわりたい、立っている人の数（ほかの人は、すぐ降りるので立つ）
   priority: 2, // そのうち、先にゆずる人の数
-  boarding: 5, // 乗ってくる人の数
+  boarding: 5, // 1つの停留所で乗ってくる人の数
   nudgeSpeed: 0.45, // 自分が道をふさいだとき、そっと横へ寄る速さ
 } as const;
 
