@@ -3,6 +3,8 @@
 前と後ろの座席が回って、降りる人を通路の前まで運ぶバスを、一人称で体験する試作です。
 回る座席が今の法律や安全の決まりに合うかは、確認していません。未来のアイデアです。
 
+**▶ すぐ遊べるページ：https://13379tatsukikitagawa-droid.github.io/rotating-bus/**
+
 ## 動かし方
 
 Node.js 22 以上を入れて、このフォルダで次を1つずつ実行します。
@@ -45,3 +47,8 @@ npm run dev
 - `src/view/`：見た目
 - `tests/`：テスト
 - `docs/plan.md`：決めたこと、気づいたこと
+
+## 公開ページの更新
+
+公開ページは、`gh-pages` ブランチの `index.html` です。
+`npm run build` で作った `dist/index.html` を、そこへ入れて送ると新しくなります。
