@@ -33,7 +33,7 @@ export class Drive {
   }
 
   /** 次の停留所までの時間 */
-  private get legTime() {
+  get legTime() {
     return this.stop === 0 ? DRIVE.firstLeg : DRIVE.nextLeg;
   }
   private get legLength() {

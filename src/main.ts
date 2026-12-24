@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { AISLE, BUS, DOORS, FOV, LIGHT, LUGGAGE, PLAYER, STOPS } from './config';
+import { AISLE, BUS, DOORS, FOV, LIGHT, LUGGAGE, PLAYER, SOUND, STOPS } from './config';
+import { Speaker } from './audio/speaker';
 import { Input } from './input';
 import { crowdObstacles } from './sim/crowd';
+import { Cues } from './sim/cues';
 import { Game, type Action, type Lamp } from './sim/game';
 import { People } from './sim/people';
 import { groundHeight, obstaclesDoorsShut, placeOf, type Place } from './sim/layout';
@@ -115,6 +117,10 @@ const eye = new THREE.PerspectiveCamera(FOV.landscape, 1, 0.03, 80);
 eye.rotation.order = 'YXZ';
 const top = new THREE.OrthographicCamera();
 
+// ---------- 音 ----------
+const cues = new Cues();
+const speaker = new Speaker();
+
 // ---------- 操作 ----------
 let topView = false;
 let showMeasure = false;
@@ -124,7 +130,11 @@ const commands: Record<string, () => void> = {
   KeyT: () => setTop(!topView),
   KeyM: () => setMeasure(!showMeasure),
   KeyP: () => setPeople(!showPeople),
-  KeyR: () => game.reset(),
+  KeyN: () => setSound(!speaker.on),
+  KeyR: () => {
+    game.reset();
+    cues.reset();
+  },
   KeyE: act,
 };
 const input = new Input(canvas, $('stick'), game.look, { commands, canLook: () => !topView, act });
@@ -145,6 +155,10 @@ function setMeasure(on: boolean) {
   showMeasure = on;
   $('btn-measure').setAttribute('aria-pressed', String(on));
 }
+function setSound(on: boolean) {
+  speaker.setOn(on);
+  $('btn-sound').setAttribute('aria-pressed', String(on));
+}
 function setPeople(on: boolean) {
   showPeople = on;
   crowd.people.visible = on;
@@ -155,7 +169,7 @@ function setPeople(on: boolean) {
   if (on && game.phase === 'walk' && standing().some((o) => distanceTo(game.pos, o) < PLAYER.radius - 0.01))
     game.pos = { x: 0.21, z: game.pos.z };
 }
-for (const [id, code] of [['btn-top', 'KeyT'], ['btn-measure', 'KeyM'], ['btn-people', 'KeyP'], ['btn-reset', 'KeyR'], ['hint', 'KeyE']]) {
+for (const [id, code] of [['btn-top', 'KeyT'], ['btn-measure', 'KeyM'], ['btn-people', 'KeyP'], ['btn-sound', 'KeyN'], ['btn-reset', 'KeyR'], ['hint', 'KeyE']]) {
   $(id).addEventListener('click', (e) => {
     commands[code]();
     (e.currentTarget as HTMLElement).blur(); // 続けてキーボードで歩けるように
@@ -164,6 +178,7 @@ for (const [id, code] of [['btn-top', 'KeyT'], ['btn-measure', 'KeyM'], ['btn-pe
 setTop(false);
 setMeasure(false);
 setPeople(true);
+setSound(true);
 
 function resize() {
   // iPhoneはアドレスの欄が出たり消えたりするので、実際に見えている大きさを使う
@@ -273,10 +288,7 @@ const lampLook: Record<Lamp, { text: string; icon: string }> = {
 function busText(): string {
   const { drive } = game;
   const name = STOPS[drive.shownStop % STOPS.length];
-  if (drive.state === 'closing') return 'ドアが閉まります';
-  if (drive.state === 'ready') return '発車します';
-  if (drive.state === 'opening') return 'ドアが開きます';
-  if (drive.state === 'moving') return `${drive.timeLeft < 14 ? 'まもなく' : '次は'} ${name}`;
+  if (drive.state === 'moving') return `${drive.timeLeft < SOUND.soonBefore ? 'まもなく' : '次は'} ${name}`;
   return `${STOPS[drive.stop % STOPS.length]} に停車中`;
 }
 function setText(id: string, text: string) {
@@ -342,6 +354,9 @@ renderer.setAnimationLoop((now) => {
   document.body.classList.toggle('still', game.phase !== 'walk' || topView);
   game.update(dt, topView && game.phase === 'walk' ? { x: 0, z: 0 } : input.move());
   const pos = game.pos;
+  cues.update(Math.max(dt, 1e-3), game, speaker.speaking);
+  speaker.update(cues, { x: pos.x, y: game.eye, z: pos.z, yaw: game.look.yaw, speed: game.drive.speed, turning: cues.turning, gone: game.busGone });
+  setText('caption-text', cues.now?.text ?? '');
   bus.setDoors(game.drive.door);
   bus.roll(game.drive.travelled);
   bus.setNext(game.drive.shownStop);
@@ -421,4 +436,4 @@ renderer.setAnimationLoop((now) => {
 });
 
 // 自動テストから状態を読むための窓口（開発中だけ）
-if (import.meta.env.DEV) Object.assign(window, { bus: { game, people, input, renderer, crowd, rings, S } });
+if (import.meta.env.DEV) Object.assign(window, { bus: { game, cues, speaker, people, input, renderer, crowd, rings, S } });

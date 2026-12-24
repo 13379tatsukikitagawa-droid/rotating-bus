@@ -53,6 +53,15 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 }
 #hint:disabled { background: var(--ink); color: #fff; pointer-events: none; }
 #hint:empty { display: none; }
+/* 放送の字幕。画面の下のほう、案内のすぐ上 */
+#caption {
+  position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100% - 32px);
+  padding: 6px 16px 6px 12px; border-radius: 8px; background: rgb(12 14 18 / 0.88); color: #fff;
+  font-size: 22px; font-weight: 700; pointer-events: none; line-height: 1.35; text-wrap: balance; word-break: auto-phrase;
+}
+#caption svg { flex: none; }
+#caption:has(#caption-text:empty) { visibility: hidden; }
 #tools {
   position: fixed; left: 16px; right: 16px; bottom: 16px;
   display: flex; justify-content: center; gap: 8px;
@@ -64,6 +73,7 @@ kbd { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 400; }
   #lamp { top: 108px; font-size: 18px; }
   button { padding: 0 10px; font-size: 14px; }
   #hint { font-size: 17px; }
+  #caption { font-size: 19px; }
   kbd { display: none; }
 }
 /* 指で使う画面：左下にスティック、右下に大きいボタン1つ。ほかは「メニュー」にしまう。
@@ -101,6 +111,7 @@ kbd { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 400; }
   }
   #hint:disabled { min-height: 52px; font-size: 16px; font-weight: 700; }
   #lamp { top: calc(var(--t) + 80px); left: var(--l); transform: none; font-size: 19px; }
+  #caption { bottom: calc(var(--b) + 148px); font-size: 19px; }
   .still #stick { opacity: 0; pointer-events: none; } /* 歩けない間は、かくす */
   #tools button { background: #fff; }
   #tools button[aria-pressed="true"] { background: #14161a; }
@@ -108,4 +119,5 @@ kbd { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 400; }
 @media (pointer: coarse) and (orientation: landscape) {
   #lamp { top: var(--t); left: 50%; transform: translateX(-50%); }
   #tools { flex-direction: row; }
+  #caption { bottom: calc(var(--b) + 134px); font-size: 18px; } /* 右下のボタンのすぐ上 */
 }
