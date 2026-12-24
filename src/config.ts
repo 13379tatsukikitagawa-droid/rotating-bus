@@ -26,28 +26,52 @@ export const DOORS = {
   exit: { zStart: 6.05, zEnd: 7.05 }, // 降り口
 } as const;
 
-// 回る座席（長丸）
+// 回る座席。長丸のレールの上を、席が動く。
 export const RING = {
   length: 3.0,
   width: 1.5,
-  seats: 8,
   clearance: 0.02, // 壁や仕切りとのすき間
-  railRadius: 0.25, // 座席の間かくを測るレールの半径
   frontZ: 1.9, // 前の輪が始まる z
   rearZ: 7.1, // 後ろの輪が始まる z
   centerX: 1.55,
+  speed: 0.2, // 回る速さ（メートル／秒、すわった人の腰の位置で測る）
+  ramp: 1.5, // 動き始めと止まるときの、なめらかにする時間（秒）
+  waitBeforeTurn: 2.5, // すわってから回り始めるまで（秒）
 } as const;
 
-export const SEAT = {
-  width: 0.45,
-  height: 0.42,
-  backTop: 0.98,
-  // 扇形の座席。r は輪の中心線からの距離、half は幅の半分。
-  innerR: 0.05,
-  innerHalf: 0.08,
-  fullWidthR: 0.22,
-  backR: 0.11, // ここまでが背もたれ
-  frontR: 0.5, // 座る面の前のはし
+// 輪ごとのちがい。r は、輪の中心線からの距離。
+// rail = すわった人の腰の位置、wellR = 荷物おき場の内側、backR = 背もたれの前の面
+export const RINGS = [
+  { kind: 'bench', zStart: RING.frontZ, seats: 10, rail: 0.3, wellR: 0.13, backR: 0.185 }, // 前：2人がけの席が5つ
+  { kind: 'sofa', zStart: RING.rearZ, seats: 10, rail: 0.32, wellR: 0.16, backR: 0.205 }, // 後ろ：つながった長丸のソファー
+] as const;
+
+// ソファーの形
+export const SOFA = {
+  height: 0.43, // すわる面の高さ
+  backTop: 0.86, // 背もたれの上
+  frontR: 0.6, // すわる面の前のはし
+  footR: 0.46, // 足を引ける場所の奥
+} as const;
+
+// 2人がけの席の形
+export const BENCH = {
+  count: 5,
+  half: 0.44, // 幅の半分
+  personOffset: 0.22, // 席のまん中から、1人の体のまん中まで
+  toeIn: 0.09, // ひざを少し内側へ向ける角度（曲がるところで壁に当たらないように）
+  innerR: 0.14,
+  frontR: 0.57,
+  backTop: 0.88,
+} as const;
+
+// 真ん中の荷物おき場。座席は回るが、荷物は動かない。
+export const LUGGAGE = {
+  slots: 10, // 1つの輪で、1人に1つ
+  pitch: 0.165, // 1つの場所の幅
+  floorY: 0.44, // 荷物をおく台の高さ
+  bag: { width: 0.27, height: 0.42, depth: 0.135 }, // 通勤・通学のリュックくらい（仮の値）
+  emptySlots: [5, 15], // 空けておく場所（前の輪が0〜9、後ろの輪が10〜19）
 } as const;
 
 export const PARTITION = { thickness: 0.03, height: 0.95 } as const; // 立つ場所の前後の仕切り
@@ -55,6 +79,11 @@ export const PARTITION = { thickness: 0.03, height: 0.95 } as const; // 立つ�
 export const PLAYER = {
   radius: 0.2, // 体の半径
   eyeStand: 1.55,
+  eyeSit: 1.15,
+  bagTime: 1.8, // 荷物を置く・取る時間（秒）
+  turnTime: 1.4, // すわる前に、席に背を向ける時間（秒）
+  sitTime: 1.0, // 腰をおろす時間（秒）
+  reach: 0.6, // 席に手がとどく距離
   walkSpeed: 1.1,
   start: { x: 0.4, z: 9.7, yaw: 0 }, // 通路のいちばん後ろ。前（運転席のほう）を向く
   mouseSpeed: 0.0024, // ラジアン／ピクセル
@@ -66,24 +95,51 @@ export const PLAYER = {
 // バスの外で歩ける広さ
 export const OUTSIDE = { xMin: -1.9, zMin: 2, zMax: 10 } as const;
 
+// 運賃を払う場所。運賃箱は運転席の横、ICカードの機械はドアの近く。
+// どちらも、通路の0.8より内側（右側）に置いて、通路をせまくしない。
+export const FARE = {
+  box: { x0: 0.88, x1: 1.17, z0: 0.72, z1: 1.2, height: 1.02 }, // 運賃箱（仮の値）
+  boardReader: { x0: 0.82, x1: 0.97, z0: 4.935, z1: 5.07 }, // 乗るとき：ICと整理券
+  exitReader: { x0: 0.82, x1: 0.97, z0: 6.93, z1: 7.065 }, // 降りるとき：IC
+  price: 210, // 円。架空の運賃
+} as const;
+
+export const STOP_NAME = 'さくら公園前'; // 架空のバス停
+
+export const CROWD = {
+  total: 38, // 自分を入れた人数（運転手は入れない）。席が2つ空いていて、全部うまると40人
+  emptySeats: [3, 11], // 空いている席（前の輪が0〜9、後ろの輪が10〜19）
+  seed: 20261,
+  bodyRadius: 0.12, // 体の厚みの半分
+  shoulderHalf: 0.095, // 肩の丸の中心までの長さ（肩はば = 2 ×(これ + 厚みの半分)）
+  gap: 0.012, // 人と人のすき間
+} as const;
+
 export const COLORS = {
-  sky: 0xd9dcdf,
-  floor: 0xb4b7ba,
-  aisle: 0x8b8f93,
-  standing: 0xc3c6c9,
-  wheelchair: 0xa9adb1,
-  wall: 0xe6e7e8,
-  ceiling: 0xf0f0f0,
-  partition: 0xa5a9ad,
-  pole: 0x6d7277,
-  seat: 0x9a9ea3,
-  seatBack: 0x83888d,
-  footPlate: 0x777c81,
-  driver: 0xa0a4a8,
-  sidewalk: 0xc7c9cb,
-  road: 0x8f9396,
-  edge: 0x4b5056,
+  // 差し色は、回る座席の青だけ
+  seat: 0x1d5fc4,
+  floor: 0xa9a59d,
+  aisle: 0x55565a,
+  standing: 0xbab5aa,
+  wheelchair: 0x9b978e,
+  line: 0xe9e6dc,
+  wall: 0xf1eee7,
+  wallLow: 0xcfccc5,
+  ceiling: 0xf7f4ee,
+  partition: 0xdad7d0,
+  plastic: 0x3a3d42,
+  shell: 0x8f9399,
+  footPlate: 0x4b4e53,
+  steel: 0xd2d4d6,
+  rubber: 0x17181a,
+  fareBox: 0xc8cbcd,
+  glass: 0x9db2c4,
+  sidewalk: 0x4f4f53,
+  road: 0x232429,
   measure: 0x111417,
 } as const;
+
+// 明かりの強さ
+export const LIGHT = { exposure: 1.0, around: 1.5, ceiling: 1.9, reflect: 0.6 } as const;
 
 export const FOV = { landscape: 68, portrait: 82 } as const;

@@ -1,0 +1,244 @@
+// 自分（プレイヤー）の動き：歩く、荷物を置く、すわる、運ばれる、立つ、降りる。
+// 画面には関係しないので、テストで最後まで動かせる。
+import { CROWD, LUGGAGE, PLAYER, RING, RINGS } from '../config';
+import { luggageSlots } from './luggage';
+import { obstacles as busObstacles, placeOf } from './layout';
+import { distanceToBag, distanceToWindow, isAtAisle, seatPlace, turnProgress, turnTime } from './seats';
+import { walk, type Obstacle, type Point } from './walk';
+
+export type Phase = 'walk' | 'putBag' | 'turn' | 'sit' | 'seated' | 'rise' | 'takeBag';
+export type Action = 'putBag' | 'sit' | 'button' | 'rise' | 'takeBag';
+export type Lamp = 'idle' | 'moving' | 'stand';
+
+export interface RingState {
+  offset: number;
+  move: { from: number; distance: number; t: number } | null;
+}
+export interface SeatRef {
+  ring: number;
+  seat: number;
+}
+export interface BagSlot {
+  ring: number;
+  slot: number;
+  x: number;
+  z: number;
+}
+
+const FRONT_X = 0.6; // 席の前に立つときの x
+const smooth = (t: number) => t * t * t * (t * (6 * t - 15) + 10);
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const turnOf = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+export class Game {
+  phase: Phase = 'walk';
+  pos: Point = { x: 0, z: 0 };
+  eye: number = PLAYER.eyeStand;
+  /** 見ている向き。入力（マウスなど）と共有する */
+  look = { yaw: 0, pitch: 0 };
+  rings: RingState[] = [];
+  seat: SeatRef | null = null;
+  /** 荷物の置き場所。null なら手に持っている */
+  bag: BagSlot | null = null;
+  /** 荷物を動かしている途中（0〜1） */
+  bagMove = 0;
+  pressed = false;
+  rode = false;
+  walked = 0;
+  obstacles: Obstacle[] = busObstacles;
+
+  private t = 0;
+  private wait = 0;
+  private from = { x: 0, z: 0, eye: 0, yaw: 0, pitch: 0 };
+  private usedSlots = new Set<number>();
+
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.phase = 'walk';
+    this.pos = { x: PLAYER.start.x, z: PLAYER.start.z };
+    this.eye = PLAYER.eyeStand;
+    Object.assign(this.look, { yaw: PLAYER.start.yaw, pitch: -0.12 });
+    this.rings = RINGS.map(() => ({ offset: 0, move: null }));
+    this.seat = null;
+    this.bag = null;
+    this.bagMove = 0;
+    this.pressed = this.rode = false;
+    this.walked = this.t = this.wait = 0;
+    this.usedSlots = new Set(Array.from({ length: 20 }, (_, i) => i).filter((i) => !(LUGGAGE.emptySlots as readonly number[]).includes(i)));
+  }
+
+  /** 空いている席 */
+  emptySeats(): SeatRef[] {
+    return CROWD.emptySeats.map((n) => ({ ring: Math.floor(n / 10), seat: n % 10 }));
+  }
+
+  /** 手がとどく、空いている席 */
+  private nearSeat(): SeatRef | null {
+    if (placeOf(this.pos) !== 'aisle') return null;
+    let best: SeatRef | null = null;
+    let near: number = PLAYER.reach;
+    for (const s of this.emptySeats()) {
+      const r = this.rings[s.ring];
+      if (r.move || !isAtAisle(s.ring, s.seat, r.offset)) continue;
+      const d = Math.abs(seatPlace(s.ring, s.seat, r.offset).z - this.pos.z);
+      if (d < near) [best, near] = [s, d];
+    }
+    return best;
+  }
+
+  /** 今できること。いつも1つだけ。 */
+  action(): Action | null {
+    if (this.phase === 'seated') {
+      if (!this.pressed) return 'button';
+      return this.lamp(this.seat!.ring) === 'stand' ? 'rise' : null;
+    }
+    if (this.phase !== 'walk') return null;
+    if (this.rode) return this.bag && Math.hypot(this.bag.x - this.pos.x, this.bag.z - this.pos.z) < 1.35 ? 'takeBag' : null;
+    if (this.bag) {
+      // 荷物を置いた輪の席だけに、すわる
+      const s = this.nearSeat();
+      return s && s.ring === this.bag.ring ? 'sit' : null;
+    }
+    return this.nearSeat() ? 'putBag' : null;
+  }
+
+  /** ランプの色。白＝待機、オレンジ＝動く、緑＝立ってよい */
+  lamp(ring: number): Lamp {
+    const r = this.rings[ring];
+    if (r.move) return 'moving';
+    if (this.seat?.ring === ring && this.phase === 'seated') {
+      if (this.pressed) return this.arrived() ? 'stand' : 'moving';
+      if (this.wait > 0) return 'moving';
+    }
+    if (this.seat?.ring === ring && this.phase === 'rise') return 'stand';
+    return 'idle';
+  }
+
+  private arrived(): boolean {
+    const s = this.seat!;
+    return !this.rings[s.ring].move && distanceToBag(s.ring, s.seat, this.rings[s.ring].offset, this.bag!.z) < 0.01;
+  }
+
+  do() {
+    const a = this.action();
+    if (!a) return;
+    this.t = 0;
+    this.from = { x: this.pos.x, z: this.pos.z, eye: this.eye, ...this.look };
+    if (a === 'putBag') {
+      const s = this.nearSeat()!;
+      const z = seatPlace(s.ring, s.seat, this.rings[s.ring].offset).z;
+      const free = luggageSlots(s.ring)
+        .map((slot, i) => ({ ring: s.ring, slot: i, x: slot.x, z: slot.z }))
+        .filter((b) => !this.usedSlots.has(b.ring * 10 + b.slot))
+        .sort((p, q) => Math.abs(p.z - z) - Math.abs(q.z - z));
+      this.bag = free[0];
+      this.phase = 'putBag';
+    } else if (a === 'sit') {
+      this.seat = this.nearSeat();
+      this.phase = 'turn';
+    } else if (a === 'button') {
+      this.pressed = true;
+      this.goToBag();
+    } else if (a === 'rise') this.phase = 'rise';
+    else this.phase = 'takeBag';
+  }
+
+  /** 降車ボタン：自分の荷物の前まで回す */
+  private goToBag() {
+    const { ring, seat } = this.seat!;
+    const r = this.rings[ring];
+    if (!r.move) {
+      const distance = distanceToBag(ring, seat, r.offset, this.bag!.z);
+      if (distance > 0) r.move = { from: r.offset, distance, t: 0 };
+    } else if (r.move.t < turnTime(r.move.distance) - RING.ramp && r.move.distance >= RING.speed * RING.ramp) {
+      // 回っている途中なら、止まらずにそのまま先まで回す
+      const end = r.move.from + r.move.distance;
+      r.move.distance += distanceToBag(ring, seat, end, this.bag!.z);
+    }
+    // 止まりかけなら、止まってから update() が続きを回す
+  }
+
+  update(dt: number, move: Point) {
+    this.t += dt;
+    this.rings.forEach((r) => {
+      if (!r.move) return;
+      r.move.t += dt;
+      const { from, distance, t } = r.move;
+      r.offset = from + turnProgress(distance, t);
+      if (t >= turnTime(distance)) r.move = null;
+    });
+
+    if (this.phase === 'walk') {
+      if (!move.x && !move.z) return;
+      const step = PLAYER.walkSpeed * dt;
+      const next = walk(this.pos, move.x * step, move.z * step, PLAYER.radius, this.obstacles);
+      this.walked += Math.hypot(next.x - this.pos.x, next.z - this.pos.z);
+      this.pos = next;
+      return;
+    }
+    if (this.phase === 'putBag' || this.phase === 'takeBag') {
+      // 荷物おき場のほうを向いて、手をのばす
+      const t = Math.min(1, this.t / PLAYER.bagTime);
+      const b = this.bag!;
+      const aim = Math.atan2(-(b.x - this.pos.x), -(b.z - this.pos.z));
+      const k = smooth(Math.min(1, t * 1.5));
+      this.look.yaw = this.from.yaw + turnOf(this.from.yaw, aim) * k;
+      this.look.pitch = mix(this.from.pitch, -0.5, k);
+      this.bagMove = this.phase === 'putBag' ? smooth(t) : 1 - smooth(t);
+      if (t >= 1) {
+        if (this.phase === 'takeBag') this.bag = null;
+        this.phase = 'walk';
+      }
+      return;
+    }
+
+    const { ring, seat } = this.seat!;
+    const place = seatPlace(ring, seat, this.rings[ring].offset);
+    const facing = place.yaw + Math.PI; // カメラの向きに直す
+    const head = { x: place.x + Math.sin(place.yaw) * 0.05, z: place.z + Math.cos(place.yaw) * 0.05 };
+    const front = { x: FRONT_X, z: place.z };
+
+    if (this.phase === 'turn') {
+      const k = smooth(Math.min(1, this.t / PLAYER.turnTime));
+      this.pos = { x: mix(this.from.x, front.x, k), z: mix(this.from.z, front.z, k) };
+      this.look.yaw = this.from.yaw + turnOf(this.from.yaw, facing) * k;
+      this.look.pitch = mix(this.from.pitch, -0.08, k);
+      if (this.t >= PLAYER.turnTime) [this.phase, this.t] = ['sit', 0];
+    } else if (this.phase === 'sit' || this.phase === 'rise') {
+      const p = Math.min(1, this.t / PLAYER.sitTime);
+      const q = this.phase === 'sit' ? p : 1 - p;
+      // 先に腰を落とし、それから後ろへ。少しだけ下を向く。
+      this.eye = mix(PLAYER.eyeStand, PLAYER.eyeSit, smooth(q));
+      const back = smooth(q ** 1.35);
+      this.pos = { x: mix(front.x, head.x, back), z: mix(front.z, head.z, back) };
+      const base = this.phase === 'sit' ? -0.08 : this.from.pitch;
+      this.look.pitch = base - 0.16 * Math.sin(Math.PI * p);
+      if (p >= 1) {
+        if (this.phase === 'sit') [this.phase, this.wait] = ['seated', RING.waitBeforeTurn];
+        else {
+          this.phase = 'walk';
+          this.rode = true;
+          this.seat = null;
+        }
+      }
+    } else if (this.phase === 'seated') {
+      const r = this.rings[ring];
+      if (this.pressed) {
+        if (!r.move && !this.arrived()) this.goToBag();
+      } else if (this.wait > 0) {
+        this.wait -= dt;
+        if (this.wait <= 0) r.move = { from: r.offset, distance: distanceToWindow(ring, seat, r.offset), t: 0 };
+      }
+      this.pos = head;
+      // 席が回ったぶんだけ、視界もいっしょに回す
+      if (this.lastFacing !== null) this.look.yaw += turnOf(this.lastFacing, facing);
+      this.lastFacing = facing;
+      return;
+    }
+    this.lastFacing = facing;
+  }
+  private lastFacing: number | null = null;
+}

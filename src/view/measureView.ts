@@ -28,9 +28,10 @@ function textSprite(text: string, height: number): THREE.Sprite {
   return sprite;
 }
 
-const lineMat = new THREE.LineBasicMaterial({ color: COLORS.measure });
+const darkLine = new THREE.LineBasicMaterial({ color: COLORS.measure });
+const lightLine = new THREE.LineBasicMaterial({ color: 0xffffff });
 
-function measure(group: THREE.Group, name: string, a: V, b: V, textHeight: number, at = 0.5, lift: V = [0, 0, 0]) {
+function measure(group: THREE.Group, name: string, a: V, b: V, textHeight: number, at = 0.5, lift: V = [0, 0, 0], dark = false) {
   const A = new THREE.Vector3(...a);
   const B = new THREE.Vector3(...b);
   const dir = B.clone().sub(A).normalize();
@@ -38,7 +39,7 @@ function measure(group: THREE.Group, name: string, a: V, b: V, textHeight: numbe
   const tick = (Math.abs(dir.y) > 0.5 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(-dir.z, 0, dir.x)).multiplyScalar(0.05);
   const pts = [A, B];
   for (const p of [A, B]) pts.push(p.clone().add(tick), p.clone().sub(tick));
-  group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), lineMat));
+  group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), dark ? darkLine : lightLine));
   const label = textSprite(`${name} ${A.distanceTo(B).toFixed(2)}`, textHeight);
   label.position.copy(A).lerp(B, at).add(new THREE.Vector3(...lift));
   group.add(label);
@@ -47,7 +48,8 @@ function measure(group: THREE.Group, name: string, a: V, b: V, textHeight: numbe
 /** 車内で見る寸法 */
 export function insideMeasures(): THREE.Group {
   const g = new THREE.Group();
-  const m = (n: string, a: V, b: V, at?: number, lift: V = [0, 0.07, 0]) => measure(g, n, a, b, 0.085, at, lift);
+  const m = (n: string, a: V, b: V, at?: number, lift: V = [0, 0.07, 0]) =>
+    measure(g, n, a, b, 0.085, at, lift, /^(立つ|車内)/.test(n)); // 明るい床や壁の前では黒い線
   const y = 0.03;
   m('通路の幅', [AISLE.xStart, y, 7.15], [AISLE.xEnd, y, 7.15]);
   m('通路の幅', [AISLE.xStart, y, 3.0], [AISLE.xEnd, y, 3.0]);
@@ -65,7 +67,7 @@ export function insideMeasures(): THREE.Group {
 export function topMeasures(): THREE.Group {
   const g = new THREE.Group();
   const y = 2.6;
-  const m = (n: string, a: V, b: V, lift: V = [0, 0, 0], at?: number) => measure(g, n, a, b, 0.2, at, lift);
+  const m = (n: string, a: V, b: V, lift: V = [0, 0, 0], at?: number) => measure(g, n, a, b, 0.2, at, lift, n === '車いす');
   const left = -sideWall;
   const right = BUS.width + sideWall;
   m('全長', [right + 0.75, y, -endWall], [right + 0.75, y, BUS.zEnd + endWall]);

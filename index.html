@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>回転バスの3D体験</title>
-<meta name="claude:search" content="灰色の箱で作った路線バスの中を、一人称で歩ける3D試作です。長丸の座席が前と後ろに2つあり、通路の幅やドアの大きさを、寸法の表示と上からの図で確かめられます。">
+<meta name="claude:search" content="冬の夕方の満員バスに、一人称で乗る3D試作です。荷物を真ん中に置いて席にすわると、席が回って窓側へ行き、降車ボタンを押すと通路の前まで運ばれます。前は2人がけの席、後ろは長丸の青いソファーです。上からの図と寸法も見られます。">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/src/style.css">
 </head>
@@ -13,11 +13,17 @@
   <p id="place">バスを準備しています</p>
   <p id="fps"></p>
 </div>
-<p id="hint" role="status"></p>
+<div id="lamp" role="status" hidden>
+  <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path id="lamp-icon" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d=""/></svg>
+  <span id="lamp-text"></span>
+</div>
+<button id="hint" type="button"></button>
+<div id="stick" aria-hidden="true"><div id="knob"></div></div>
 <div id="tools">
   <button id="btn-top" type="button">上から見る<kbd>T</kbd></button>
   <button id="btn-measure" type="button">寸法<kbd>M</kbd></button>
-  <button id="btn-reset" type="button">最初の場所へ<kbd>R</kbd></button>
+  <button id="btn-people" type="button">乗客<kbd>P</kbd></button>
+  <button id="btn-reset" type="button">最初から<kbd>R</kbd></button>
 </div>
 <script type="module" src="/src/main.ts"></script>
 </body>

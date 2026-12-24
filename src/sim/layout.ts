@@ -1,5 +1,5 @@
 // config.ts の寸法から、ぶつかる物の一覧と、場所の名前を作る。
-import { AISLE, BUS, DOORS, DRIVER, OUTSIDE, PARTITION, RING, STANDING } from '../config';
+import { AISLE, BUS, DOORS, DRIVER, FARE, OUTSIDE, PARTITION, RING, STANDING } from '../config';
 import { outerRadius, ringCenterZ, straightLength } from './ring';
 import type { Box, Capsule, Obstacle, Point } from './walk';
 
@@ -39,6 +39,7 @@ export const obstacles: Obstacle[] = [
   box(0, BUS.width, BUS.zEnd, BUS.zEnd + endWall),
   box(DRIVER.xStart, BUS.width, 0, DRIVER.zEnd - PARTITION.thickness),
   ...partitions,
+  ...[FARE.box, FARE.boardReader, FARE.exitReader].map((f) => box(f.x0, f.x1, f.z0, f.z1)),
   ...ringBodies,
   // 外の歩道のはし
   box(OUTSIDE.xMin - 1, OUTSIDE.xMin, OUTSIDE.zMin, OUTSIDE.zMax),

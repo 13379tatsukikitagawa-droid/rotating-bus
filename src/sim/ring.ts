@@ -13,11 +13,8 @@ export interface Pose {
 /** まっすぐな部分の長さ */
 export const straightLength = RING.length - RING.width;
 
-/** レール1周の長さ */
-export const railLength = 2 * straightLength + 2 * Math.PI * RING.railRadius;
-
-/** となりの座席までの長さ */
-export const seatPitch = railLength / RING.seats;
+/** 腰の位置で測った、1周の長さ */
+export const lapLength = (rail: number) => 2 * straightLength + 2 * Math.PI * rail;
 
 /** 足元の床の、はしの半径 */
 export const outerRadius = RING.width / 2 - RING.clearance;
@@ -31,21 +28,22 @@ export function ringCenterZ(zStart: number): number {
  * s = 0 は通路側の前のはし。上から見て反時計回りに進む
  * （通路側は後ろへ、窓側は前へ動く）。
  */
-export function seatPose(s: number, centerZ: number): Pose {
+export function seatPose(s: number, centerZ: number, rail: number): Pose {
   const L = straightLength;
-  const curve = Math.PI * RING.railRadius;
+  const curve = Math.PI * rail;
   const x = RING.centerX;
-  s = ((s % railLength) + railLength) % railLength;
+  const lap = lapLength(rail);
+  s = ((s % lap) + lap) % lap;
 
   if (s < L) return { x, z: centerZ - L / 2 + s, nx: -1, nz: 0 };
   s -= L;
   if (s < curve) {
-    const a = s / RING.railRadius;
+    const a = s / rail;
     return { x, z: centerZ + L / 2, nx: -Math.cos(a), nz: Math.sin(a) };
   }
   s -= curve;
   if (s < L) return { x, z: centerZ + L / 2 - s, nx: 1, nz: 0 };
   s -= L;
-  const a = s / RING.railRadius;
+  const a = s / rail;
   return { x, z: centerZ - L / 2, nx: Math.cos(a), nz: -Math.sin(a) };
 }
