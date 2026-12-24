@@ -1,0 +1,46 @@
+:root {
+  color-scheme: light;
+  --ink: #16191c;
+  --paper: rgb(255 255 255 / 0.92);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  overflow: hidden;
+  background: #d9dcdf;
+  color: var(--ink);
+  font: 16px/1.5 "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+}
+p { margin: 0; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#info {
+  position: fixed; top: 16px; left: 16px;
+  padding: 8px 14px; border-radius: 8px; background: var(--paper); pointer-events: none;
+}
+#place { font-weight: 700; }
+#fps { font-size: 13px; }
+#hint {
+  position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 32px);
+  padding: 10px 20px; border-radius: 8px;
+  background: var(--ink); color: #fff; font-size: 20px; font-weight: 700; text-align: center;
+  pointer-events: none;
+}
+#hint:empty { display: none; }
+#tools {
+  position: fixed; left: 16px; right: 16px; bottom: 16px;
+  display: flex; justify-content: center; gap: 8px;
+}
+button {
+  min-height: 48px; padding: 0 16px; border: 0; border-radius: 8px;
+  background: var(--paper); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+button:hover { background: #fff; }
+button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+kbd { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 400; }
+@media (max-width: 560px) {
+  button { padding: 0 10px; font-size: 14px; }
+  kbd { display: none; }
+  #hint { font-size: 17px; }
+}

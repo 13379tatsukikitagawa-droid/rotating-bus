@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>回転バスの3D体験</title>
+<meta name="claude:search" content="灰色の箱で作った路線バスの中を、一人称で歩ける3D試作です。長丸の座席が前と後ろに2つあり、通路の幅やドアの大きさを、寸法の表示と上からの図で確かめられます。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="view" aria-label="バスの車内"></canvas>
+<div id="info">
+  <p id="place">バスを準備しています</p>
+  <p id="fps"></p>
+</div>
+<p id="hint" role="status"></p>
+<div id="tools">
+  <button id="btn-top" type="button">上から見る<kbd>T</kbd></button>
+  <button id="btn-measure" type="button">寸法<kbd>M</kbd></button>
+  <button id="btn-reset" type="button">最初の場所へ<kbd>R</kbd></button>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
