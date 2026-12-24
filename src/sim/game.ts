@@ -1,8 +1,10 @@
 // 自分（プレイヤー）の動き：歩く、荷物を置く、すわる、運ばれる、立つ、降りる。
 // 画面には関係しないので、テストで最後まで動かせる。
-import { CROWD, LUGGAGE, PLAYER, RING, RINGS } from '../config';
+import { CROWD, LUGGAGE, PEOPLE, PLAYER, RING, RINGS } from '../config';
 import { luggageSlots } from './luggage';
+import { crowdObstacles } from './crowd';
 import { obstacles as busObstacles, placeOf } from './layout';
+import type { People, PlayerInfo } from './people';
 import { distanceToBag, distanceToWindow, isAtAisle, seatPlace, turnProgress, turnTime } from './seats';
 import { walk, type Obstacle, type Point } from './walk';
 
@@ -45,14 +47,17 @@ export class Game {
   pressed = false;
   rode = false;
   walked = 0;
-  obstacles: Obstacle[] = busObstacles;
 
   private t = 0;
   private wait = 0;
   private from = { x: 0, z: 0, eye: 0, yaw: 0, pitch: 0 };
-  private usedSlots = new Set<number>();
+  private hold = 0;
+  /** すわったあと、まだ窓側へ行っていない */
+  private trip = false;
+  private slots: (number | null)[] = [];
 
-  constructor() {
+  /** people を入れないと、ほかの乗客は動かない（席と荷物の場所だけが、うまっている） */
+  constructor(public people: People | null = null) {
     this.reset();
   }
 
@@ -66,13 +71,49 @@ export class Game {
     this.bag = null;
     this.bagMove = 0;
     this.pressed = this.rode = false;
-    this.walked = this.t = this.wait = 0;
-    this.usedSlots = new Set(Array.from({ length: 20 }, (_, i) => i).filter((i) => !(LUGGAGE.emptySlots as readonly number[]).includes(i)));
+    this.walked = this.t = this.wait = this.hold = 0;
+    this.trip = false;
+    this.lastFacing = null;
+    this.slots = Array.from({ length: 20 }, (_, i) => ((LUGGAGE.emptySlots as readonly number[]).includes(i) ? null : 0));
+    this.people?.reset();
   }
 
   /** 空いている席 */
   emptySeats(): SeatRef[] {
-    return CROWD.emptySeats.map((n) => ({ ring: Math.floor(n / 10), seat: n % 10 }));
+    return (this.people?.reserved ?? CROWD.emptySeats).map((n) => ({ ring: Math.floor(n / 10), seat: n % 10 }));
+  }
+
+  private get bags() {
+    return this.people?.bags ?? this.slots;
+  }
+
+  /** 立って、体がぶつかる物 */
+  private solid(): Obstacle[] {
+    if (!this.people) return busObstacles;
+    const up = this.people.list.filter((p) => p.state !== 'sit' && p.state !== 'gone');
+    return [...busObstacles, ...crowdObstacles(up.map((p) => ({ ...p, seated: false })), 0.012)];
+  }
+
+  /** 席の前（立つ場所）に、ほかの人がいないか */
+  private frontFree(): boolean {
+    const { ring, seat } = this.seat!;
+    const z = seatPlace(ring, seat, this.rings[ring].offset).z;
+    return !this.people?.list.some((p) => p.state !== 'sit' && p.state !== 'gone' && Math.abs(p.z - z) < 0.42 && p.x > 0.1 && p.x < 1);
+  }
+
+  private info(): PlayerInfo {
+    const { phase } = this;
+    const busy = phase === 'putBag' || phase === 'takeBag' || (phase === 'walk' && !!this.bag && !this.rode && this.hold > 0);
+    const moving = phase === 'turn' || phase === 'sit' || phase === 'rise';
+    return {
+      ...this.pos,
+      onFoot: phase !== 'seated' && !(moving && this.pos.x > FRONT_X + 0.05),
+      seat: this.seat,
+      pressed: this.pressed && phase === 'seated',
+      trip: this.trip && !this.pressed,
+      hold: moving ? this.seat!.ring : busy ? this.bag!.ring : null,
+      rode: this.rode,
+    };
   }
 
   /** 手がとどく、空いている席 */
@@ -82,7 +123,7 @@ export class Game {
     let near: number = PLAYER.reach;
     for (const s of this.emptySeats()) {
       const r = this.rings[s.ring];
-      if (r.move || !isAtAisle(s.ring, s.seat, r.offset)) continue;
+      if (r.move || this.people?.locked(s.ring) || !isAtAisle(s.ring, s.seat, r.offset)) continue;
       const d = Math.abs(seatPlace(s.ring, s.seat, r.offset).z - this.pos.z);
       if (d < near) [best, near] = [s, d];
     }
@@ -93,7 +134,7 @@ export class Game {
   action(): Action | null {
     if (this.phase === 'seated') {
       if (!this.pressed) return 'button';
-      return this.lamp(this.seat!.ring) === 'stand' ? 'rise' : null;
+      return this.lamp(this.seat!.ring) === 'stand' && this.frontFree() ? 'rise' : null;
     }
     if (this.phase !== 'walk') return null;
     if (this.rode) return this.bag && Math.hypot(this.bag.x - this.pos.x, this.bag.z - this.pos.z) < 1.35 ? 'takeBag' : null;
@@ -105,13 +146,19 @@ export class Game {
     return this.nearSeat() ? 'putBag' : null;
   }
 
-  /** ランプの色。白＝待機、オレンジ＝動く、緑＝立ってよい */
+  /** 輪についているランプの色。ほかの人のためのお知らせも入る */
+  ringLamp(ring: number): Lamp {
+    const mine = this.lamp(ring);
+    return mine === 'idle' ? (this.people?.lamp(ring) ?? mine) : mine;
+  }
+
+  /** 自分の席のランプ。白＝待機、オレンジ＝動く、緑＝立ってよい */
   lamp(ring: number): Lamp {
     const r = this.rings[ring];
     if (r.move) return 'moving';
     if (this.seat?.ring === ring && this.phase === 'seated') {
       if (this.pressed) return this.arrived() ? 'stand' : 'moving';
-      if (this.wait > 0) return 'moving';
+      if (this.trip) return 'moving';
     }
     if (this.seat?.ring === ring && this.phase === 'rise') return 'stand';
     return 'idle';
@@ -132,9 +179,10 @@ export class Game {
       const z = seatPlace(s.ring, s.seat, this.rings[s.ring].offset).z;
       const free = luggageSlots(s.ring)
         .map((slot, i) => ({ ring: s.ring, slot: i, x: slot.x, z: slot.z }))
-        .filter((b) => !this.usedSlots.has(b.ring * 10 + b.slot))
+        .filter((b) => this.bags[b.ring * 10 + b.slot] === null)
         .sort((p, q) => Math.abs(p.z - z) - Math.abs(q.z - z));
       this.bag = free[0];
+      this.bags[free[0].ring * 10 + free[0].slot] = -1;
       this.phase = 'putBag';
     } else if (a === 'sit') {
       this.seat = this.nearSeat();
@@ -150,6 +198,7 @@ export class Game {
   private goToBag() {
     const { ring, seat } = this.seat!;
     const r = this.rings[ring];
+    if (this.people?.locked(ring)) return; // 立ち上がる人・すわる人を待つ
     if (!r.move) {
       const distance = distanceToBag(ring, seat, r.offset, this.bag!.z);
       if (distance > 0) r.move = { from: r.offset, distance, t: 0 };
@@ -171,10 +220,21 @@ export class Game {
       if (t >= turnTime(distance)) r.move = null;
     });
 
+    this.hold = Math.max(0, this.hold - dt);
+    if (this.people) {
+      this.people.update(dt, this.rings, this.info());
+      // 通る人の道をふさいでいたら、そっと横へ寄る
+      const way = this.people.makeWay;
+      if (way && this.phase === 'walk') {
+        const k = PEOPLE.nudgeSpeed * dt;
+        this.pos = walk(this.pos, way.x * k, way.z * k, PLAYER.radius, this.solid());
+      }
+    }
+
     if (this.phase === 'walk') {
       if (!move.x && !move.z) return;
       const step = PLAYER.walkSpeed * dt;
-      const next = walk(this.pos, move.x * step, move.z * step, PLAYER.radius, this.obstacles);
+      const next = walk(this.pos, move.x * step, move.z * step, PLAYER.radius, this.solid());
       this.walked += Math.hypot(next.x - this.pos.x, next.z - this.pos.z);
       this.pos = next;
       return;
@@ -189,7 +249,10 @@ export class Game {
       this.look.pitch = mix(this.from.pitch, -0.5, k);
       this.bagMove = this.phase === 'putBag' ? smooth(t) : 1 - smooth(t);
       if (t >= 1) {
-        if (this.phase === 'takeBag') this.bag = null;
+        if (this.phase === 'takeBag') {
+          this.bags[b.ring * 10 + b.slot] = null;
+          this.bag = null;
+        } else this.hold = RING.holdAfterBag;
         this.phase = 'walk';
       }
       return;
@@ -217,7 +280,10 @@ export class Game {
       const base = this.phase === 'sit' ? -0.08 : this.from.pitch;
       this.look.pitch = base - 0.16 * Math.sin(Math.PI * p);
       if (p >= 1) {
-        if (this.phase === 'sit') [this.phase, this.wait] = ['seated', RING.waitBeforeTurn];
+        if (this.phase === 'sit') {
+          [this.phase, this.wait] = ['seated', RING.waitBeforeTurn];
+          this.trip = true;
+        }
         else {
           this.phase = 'walk';
           this.rode = true;
@@ -228,9 +294,13 @@ export class Game {
       const r = this.rings[ring];
       if (this.pressed) {
         if (!r.move && !this.arrived()) this.goToBag();
-      } else if (this.wait > 0) {
+      } else if (this.trip) {
         this.wait -= dt;
-        if (this.wait <= 0) r.move = { from: r.offset, distance: distanceToWindow(ring, seat, r.offset), t: 0 };
+        const far = distanceToWindow(ring, seat, r.offset);
+        if (this.wait > 0 || r.move || this.people?.locked(ring)) {
+          // 待つ
+        } else if (Math.sin(place.yaw) > 0.99) this.trip = false; // 窓側に着いた
+        else if (!this.people?.wanted(ring)) r.move = { from: r.offset, distance: far, t: 0 };
       }
       this.pos = head;
       // 席が回ったぶんだけ、視界もいっしょに回す

@@ -1,5 +1,5 @@
 // 席の場所と、輪の動き。画面には関係しない。
-import { BENCH, RING, RINGS } from '../config';
+import { BENCH, PEOPLE, RING, RINGS } from '../config';
 import { lapLength, ringCenterZ, seatPose, straightLength } from './ring';
 
 export interface SeatPlace {
@@ -81,4 +81,28 @@ export function turnProgress(distance: number, t: number): number {
   if (t < ramp) return up(t);
   if (t > T - ramp) return distance - up(T - t);
   return (top * ramp) / 2 + top * (t - ramp);
+}
+
+export interface Rider {
+  seat: number;
+  /** 荷物がある z。荷物がなければ null */
+  bagZ: number | null;
+}
+
+/** その席の人が、今ここで立って降りられるか（通路側にいて、荷物に手がとどく） */
+export function canAlight(ring: number, rider: Rider, offset: number): boolean {
+  if (!isAtAisle(ring, rider.seat, offset)) return false;
+  return rider.bagZ === null || Math.abs(seatPlace(ring, rider.seat, offset).z - rider.bagZ) <= PEOPLE.bagReach;
+}
+
+/** いちばん多くの人が同時に降りられる所まで、回す長さ。同じ人数なら、近いほう。だれも降りられなければ null */
+export function bestStop(ring: number, offset: number, riders: Rider[]): number | null {
+  const lap = lapLength(RINGS[ring].rail);
+  let best: number | null = null;
+  let most = 0;
+  for (let d = 0; d < lap; d += 0.02) {
+    const n = riders.filter((r) => canAlight(ring, r, offset + d)).length;
+    if (n > most) [best, most] = [d, n];
+  }
+  return best;
 }

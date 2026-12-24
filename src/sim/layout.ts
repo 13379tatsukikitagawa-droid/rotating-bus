@@ -32,7 +32,8 @@ export const ringBodies: Capsule[] = [RING.frontZ, RING.rearZ].map((zStart) => {
   };
 });
 
-export const obstacles: Obstacle[] = [
+/** 車体と車内の物。乗客は歩道の先まで歩いて行くので、こちらを使う。 */
+export const busObstacles: Obstacle[] = [
   ...leftWallParts.map(([a, b]) => box(-sideWall, 0, a, b)),
   box(BUS.width, BUS.width + sideWall, -endWall, BUS.zEnd + endWall),
   box(0, BUS.width, -endWall, 0),
@@ -41,7 +42,11 @@ export const obstacles: Obstacle[] = [
   ...partitions,
   ...[FARE.box, FARE.boardReader, FARE.exitReader].map((f) => box(f.x0, f.x1, f.z0, f.z1)),
   ...ringBodies,
-  // 外の歩道のはし
+];
+
+export const obstacles: Obstacle[] = [
+  ...busObstacles,
+  // 自分が歩ける、外の歩道のはし
   box(OUTSIDE.xMin - 1, OUTSIDE.xMin, OUTSIDE.zMin, OUTSIDE.zMax),
   box(OUTSIDE.xMin - 1, -sideWall, OUTSIDE.zMin - 1, OUTSIDE.zMin),
   box(OUTSIDE.xMin - 1, -sideWall, OUTSIDE.zMax, OUTSIDE.zMax + 1),

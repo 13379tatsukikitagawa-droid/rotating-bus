@@ -115,8 +115,8 @@ export function placeCrowd(): Placed[] {
 }
 
 /** 立っている人を、ぶつかる物（丸2つ）にする */
-export function crowdObstacles(people: Placed[]): Capsule[] {
+export function crowdObstacles(people: Placed[], slack = 0): Capsule[] {
   return people
     .filter((p) => !p.seated)
-    .flatMap((p) => shoulders(p).map((s): Capsule => ({ kind: 'capsule', x: s.x, z0: s.z, z1: s.z, r: CROWD.bodyRadius })));
+    .flatMap((p) => shoulders(p).map((s): Capsule => ({ kind: 'capsule', x: s.x, z0: s.z, z1: s.z, r: CROWD.bodyRadius - slack })));
 }

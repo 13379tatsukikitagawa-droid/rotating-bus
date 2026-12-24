@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { AISLE, BUS, FOV, LIGHT, LUGGAGE, PLAYER } from './config';
 import { Input } from './input';
-import { crowdObstacles, placeCrowd } from './sim/crowd';
+import { crowdObstacles } from './sim/crowd';
 import { Game, type Action, type Lamp } from './sim/game';
-import { groundHeight, obstacles, obstaclesDoorsShut, placeOf, type Place } from './sim/layout';
-import { seatPlace } from './sim/seats';
+import { People } from './sim/people';
+import { groundHeight, obstaclesDoorsShut, placeOf, type Place } from './sim/layout';
+import { isAtAisle, seatPlace } from './sim/seats';
 import { distanceTo, freeWidth } from './sim/walk';
 import { buildBus } from './view/busView';
 import { buildCrowd } from './view/crowdView';
@@ -44,14 +45,14 @@ lamp.shadow.normalBias = 0.012;
 lamp.shadow.radius = 5;
 scene.add(lamp, lamp.target);
 
-const placed = placeCrowd();
-const crowd = buildCrowd(placed);
+const people = new People();
+const rings = buildRings(new Set(people.list.filter((p) => p.off && p.slot !== null).map((p) => p.slot!)));
+const crowd = buildCrowd(people, rings);
 crowd.driver.position.set(1.74, 0.02, 1.13);
 const bus = buildBus();
 bus.roof.add(crowd.straps);
 bus.group.remove(bus.roof);
 const roof = mergeStatic(bus.roof);
-const rings = buildRings();
 crowd.people.add(rings.bags); // 荷物は、乗客といっしょに出したり消したりする
 scene.add(mergeStatic(bus.group), roof, mergeStatic(buildOutside()), rings.base, rings.moving, rings.myBag, crowd.people, crowd.driver, crowd.me);
 const inside = insideMeasures();
@@ -59,7 +60,7 @@ const above = topMeasures();
 scene.add(inside, above);
 
 // 空いている席の前の、床の案内
-const game = new Game();
+const game = new Game(people);
 const floorSigns = game.emptySeats().map(({ ring, seat }) => {
   const m = sign(0.5, 0.5, (c, w, h) => {
     c.fillStyle = '#fff';
@@ -82,7 +83,7 @@ const floorSigns = game.emptySeats().map(({ ring, seat }) => {
   m.rotation.set(-Math.PI / 2, 0, -Math.PI / 2); // 矢印が席（右）を向く
   m.position.set(AISLE.xEnd / 2, 0.008, seatPlace(ring, seat, 0).z);
   scene.add(m);
-  return m;
+  return { m, ring, seat };
 });
 
 // 自分の印（上から見るときだけ出す）。とがったほうが、見ている向き。
@@ -105,7 +106,6 @@ const top = new THREE.OrthographicCamera();
 let topView = false;
 let showMeasure = false;
 let showPeople = true;
-const people2d = crowdObstacles(placed);
 
 const commands: Record<string, () => void> = {
   KeyT: () => setTop(!topView),
@@ -115,6 +115,10 @@ const commands: Record<string, () => void> = {
   KeyE: act,
 };
 const input = new Input(canvas, $('stick'), game.look, { commands, canLook: () => !topView, act });
+
+/** 立っている人を、ぶつかる物として見る */
+const standing = () =>
+  crowdObstacles(people.list.filter((p) => p.state !== 'sit' && p.state !== 'gone').map((p) => ({ ...p, seated: false })));
 
 function act() {
   if (!topView) game.do();
@@ -131,12 +135,12 @@ function setMeasure(on: boolean) {
 function setPeople(on: boolean) {
   showPeople = on;
   crowd.people.visible = on;
-  game.obstacles = on ? [...obstacles, ...people2d] : obstacles;
+  game.people = on ? people : null;
   $('btn-people').setAttribute('aria-pressed', String(on));
   renderer.shadowMap.needsUpdate = true;
   // 人が立つ場所にいるときに人を出したら、通路へ動かす
-  if (on && game.phase === 'walk' && game.obstacles.some((o) => distanceTo(game.pos, o) < PLAYER.radius - 0.01))
-    game.pos = { x: 0.4, z: game.pos.z };
+  if (on && game.phase === 'walk' && standing().some((o) => distanceTo(game.pos, o) < PLAYER.radius - 0.01))
+    game.pos = { x: 0.21, z: game.pos.z };
 }
 for (const [id, code] of [['btn-top', 'KeyT'], ['btn-measure', 'KeyM'], ['btn-people', 'KeyP'], ['btn-reset', 'KeyR'], ['hint', 'KeyE']]) {
   $(id).addEventListener('click', (e) => {
@@ -204,12 +208,18 @@ function hint(place: Place): { text: string; action: boolean } {
   if (topView) return say('上から見た図');
   const a = game.action();
   if (a) return { text: `${touch.matches ? '' : 'E：'}${actionNames[a]}`, action: true };
-  if (game.phase === 'seated') return say('席が通路へ向かっています');
+  if (game.phase === 'seated') return say(game.lamp(game.seat!.ring) === 'stand' ? '前の人が通るのを待つ' : '席が通路へ向かっています');
   if (game.phase !== 'walk') return say('');
+  if (people.makeWay && showPeople) return say('通る人に、道をあける');
   if (place === 'outside') return say(game.rode ? '降りられました' : '「最初から」で、もう一度乗れます');
   if (game.rode) return say(game.bag ? '席の荷物を取りにもどる' : '左の「降り口」から降りる');
   if (!input.looked && game.walked < 0.3) return say(touch.matches ? '右をなぞって見回す' : 'マウスか矢印キーで見回す');
   if (game.walked < 0.3) return say(touch.matches ? '左下のスティックで歩く' : 'W・A・S・D で歩く');
+  const signs = floorSigns.filter((s) => s.m.visible);
+  if (!signs.length) return say('席が回ってくるのを待つ');
+  // 見ている向きの後ろにしか席がないときは、そう伝える
+  const ahead = (s: (typeof signs)[number]) => -Math.cos(game.look.yaw) * (s.m.position.z - game.pos.z);
+  if (signs.every((s) => ahead(s) < -0.7)) return say('後ろを向いて、「すわれます」の席へ');
   return say('「すわれます」の席まで歩く');
 }
 const lampLook: Record<Lamp, { text: string; icon: string }> = {
@@ -267,6 +277,7 @@ let fpsTime = 0;
 let slow = 0;
 let tick = 0;
 let bagWas = -1;
+let shadowEvery = 3; // 影を計算し直す間かく（コマ）
 
 renderer.setAnimationLoop((now) => {
   const real = (now - last) / 1000;
@@ -280,18 +291,14 @@ renderer.setAnimationLoop((now) => {
 
   // 輪が動いたぶんだけ、席と人を動かす
   game.rings.forEach((r, ring) => {
-    rings.setLamp(ring, game.lamp(ring));
+    rings.setLamp(ring, game.ringLamp(ring));
     if (shownOffset[ring] === r.offset) return;
     shownOffset[ring] = r.offset;
     rings.setOffset(ring, r.offset);
-    for (const s of crowd.seated) {
-      if (s.ring !== ring) continue;
-      const p = seatPlace(ring, s.seat, r.offset);
-      s.mesh.position.set(p.x, 0.02, p.z);
-      s.mesh.rotation.y = p.yaw;
-    }
-    if (tick % 3 === 0 || !r.move) renderer.shadowMap.needsUpdate = true;
+    if (tick % shadowEvery === 0 || !r.move) renderer.shadowMap.needsUpdate = true;
   });
+
+  if (showPeople && crowd.update(people, game.rings.map((r) => r.offset), dt) && tick % shadowEvery === 0) renderer.shadowMap.needsUpdate = true;
 
   eye.position.set(pos.x, groundHeight(pos.x) + game.eye, pos.z);
   eye.rotation.set(game.look.pitch, game.look.yaw, 0);
@@ -309,7 +316,14 @@ renderer.setAnimationLoop((now) => {
   }
   me.position.set(pos.x, 2.5, pos.z);
   me.rotation.y = game.look.yaw;
-  floorSigns.forEach((s) => (s.visible = game.phase === 'walk' && !game.rode));
+  const open = game.emptySeats();
+  for (const s of floorSigns) {
+    const r = game.rings[s.ring];
+    const free = open.find((o) => o.ring === s.ring);
+    if (free) s.seat = free.seat;
+    s.m.visible = game.phase === 'walk' && !game.rode && !!free && !r.move && isAtAisle(s.ring, s.seat, r.offset) && (!game.bag || game.bag.ring === s.ring);
+    s.m.position.z = seatPlace(s.ring, s.seat, r.offset).z;
+  }
 
   roof.visible = !topView;
   me.visible = topView;
@@ -318,7 +332,7 @@ renderer.setAnimationLoop((now) => {
   renderer.render(scene, topView ? top : eye);
 
   const place = placeOf(pos);
-  const wide = freeWidth(pos, showPeople ? [...obstaclesDoorsShut, ...people2d] : obstaclesDoorsShut);
+  const wide = freeWidth(pos, showPeople ? [...obstaclesDoorsShut, ...standing()] : obstaclesDoorsShut);
   setText('place', game.phase === 'walk' && pos.x >= 0 ? `${placeNames[place]}　左右の広さ ${wide.toFixed(2)} m` : placeNames[place]);
   const h = hint(place);
   setText('hint', h.text);
@@ -330,9 +344,12 @@ renderer.setAnimationLoop((now) => {
   if (fpsTime >= 1) {
     const fps = frames / fpsTime;
     setText('fps', `毎秒 ${Math.round(fps)} コマ`);
-    // 重いときは、絵の細かさを少しずつ下げる。文字の大きさは変わらない。
+    // 重いときは、まず影をへらし、それから絵の細かさを少しずつ下げる。文字の大きさは変わらない。
     slow = fps < 40 ? slow + 1 : 0;
-    if (slow >= 3 && renderer.getPixelRatio() > 1) {
+    if (slow >= 3 && shadowEvery < 12) {
+      shadowEvery *= 2;
+      slow = 0;
+    } else if (slow >= 3 && renderer.getPixelRatio() > 1) {
       renderer.setPixelRatio(Math.max(1, renderer.getPixelRatio() - 0.25));
       resize();
       slow = 0;
@@ -343,4 +360,4 @@ renderer.setAnimationLoop((now) => {
 });
 
 // 自動テストから状態を読むための窓口（開発中だけ）
-if (import.meta.env.DEV) Object.assign(window, { bus: { game, input, renderer, crowd, S } });
+if (import.meta.env.DEV) Object.assign(window, { bus: { game, people, input, renderer, crowd, rings, S } });

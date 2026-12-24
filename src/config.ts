@@ -37,6 +37,7 @@ export const RING = {
   speed: 0.2, // 回る速さ（メートル／秒、すわった人の腰の位置で測る）
   ramp: 1.5, // 動き始めと止まるときの、なめらかにする時間（秒）
   waitBeforeTurn: 2.5, // すわってから回り始めるまで（秒）
+  holdAfterBag: 8, // 自分が荷物を置いてから、すわるまで回さずに待つ時間（秒）
 } as const;
 
 // 輪ごとのちがい。r は、輪の中心線からの距離。
@@ -113,6 +114,28 @@ export const CROWD = {
   bodyRadius: 0.12, // 体の厚みの半分
   shoulderHalf: 0.095, // 肩の丸の中心までの長さ（肩はば = 2 ×(これ + 厚みの半分)）
   gap: 0.012, // 人と人のすき間
+} as const;
+
+// 乗客の動き（段階3）
+export const PEOPLE = {
+  startWait: 4, // 始まってから、降りる人が動き出すまで（秒）
+  walkSpeed: 0.8, // 混んだ車内なので、ゆっくり
+  yieldSpeed: 0.45, // よける速さ
+  yieldReach: 0.8, // 近づいてくる人に気づく距離
+  returnSpeed: 0.3, // 元の場所へ戻る速さ
+  turnSpeed: 4, // 向きを変える速さ（ラジアン／秒）
+  riseTime: 1.2,
+  bagTime: 1.3,
+  tapTime: 0.6, // ICカードをタッチする時間
+  frontX: 0.6, // 席の前に立つ x
+  aisleX: 0.45, // 通路で歩く線
+  bagReach: 0.7, // 荷物に手がとどく、前後の距離
+  offSeats: [2, 7, 12, 15, 16], // 降りる、すわっている人（前の輪が0〜9、後ろの輪が10〜19）
+  offStanding: 3, // 降りる、立っている人の数
+  wantSeat: 6, // 次にすわりたい、立っている人の数（ほかの人は、すぐ降りるので立つ）
+  priority: 2, // そのうち、先にゆずる人の数
+  boarding: 5, // 乗ってくる人の数
+  nudgeSpeed: 0.35, // 自分が道をふさいだとき、そっと横へ寄る速さ
 } as const;
 
 export const COLORS = {

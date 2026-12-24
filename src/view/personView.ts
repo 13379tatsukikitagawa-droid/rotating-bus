@@ -45,10 +45,29 @@ export interface Look {
 
 export const HIP = 0.88; // 身長1.7のときの、足のつけねの高さ
 
+/** 骨の番号。x が＋のほうが左。 */
+export const BONE = { body: 0, head: 1, thigh: [2, 5], shin: [3, 6], foot: [4, 7], upper: [8, 10], fore: [9, 11], item: [12, 13] } as const;
+export const KNEE = 0.48;
+export const ANKLE = 0.08;
+export const ARM = [0.27, 0.24] as const;
+export const shoulderAt = (look: Look, s: number): P => [
+  s * (0.155 * look.build + (look.top === 'down' ? 0.011 : look.top === 'coat' || look.top === 'hoodie' ? 0.005 : 0)),
+  HIP + 0.465,
+  -0.004,
+];
+/** 頂点ごとの [骨, 重み] */
+type Skin = (x: number, y: number, z: number) => [number, number][];
+const step = (a: number, b: number, v: number) => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 class Builder {
   parts: THREE.BufferGeometry[] = [];
+  /** 骨組みを入れるとき、今作っている部分がどの骨につくか */
+  skin: Skin | null = null;
   /** 最後に作った管の、輪切りの一覧（服のかざりを表面にそわせるため） */
   slices: { y: number; z: number; rx: number; rz: number }[] = [];
 
@@ -61,6 +80,18 @@ class Builder {
     const data = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) c.toArray(data, i * 3);
     geo.setAttribute('color', new THREE.BufferAttribute(data, 3));
+    if (this.skin) {
+      const p = geo.getAttribute('position');
+      const bones = new Uint16Array(n * 4);
+      const weights = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++)
+        this.skin(p.getX(i), p.getY(i), p.getZ(i)).forEach(([bone, w], j) => {
+          bones[i * 4 + j] = bone;
+          weights[i * 4 + j] = w;
+        });
+      geo.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4));
+      geo.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
+    }
     this.parts.push(geo);
     return geo;
   }
@@ -185,7 +216,7 @@ class Builder {
 }
 
 /** ひじの位置：肩と手の位置から計算する */
-function elbow(shoulder: THREE.Vector3, hand: THREE.Vector3, hint: THREE.Vector3, L1 = 0.27, L2 = 0.24) {
+export function elbow(shoulder: THREE.Vector3, hand: THREE.Vector3, hint: THREE.Vector3, L1 = 0.27, L2 = 0.24) {
   const d = hand.clone().sub(shoulder);
   const len = Math.min(d.length(), L1 + L2 - 0.004);
   d.normalize();
@@ -289,8 +320,16 @@ const sitR = RINGS[1].rail; // 腰の中心
 const sitKnee = 0.655 - sitR;
 const sitHeel = 0.545 - sitR;
 
-export function buildPerson(look: Look, seated: boolean, wheel = false): THREE.BufferGeometry {
+export function buildPerson(look: Look, seated: boolean, wheel = false, rig = false): THREE.BufferGeometry {
   const b = new Builder();
+  const only = (bone: number): Skin => () => [[bone, 1]];
+  const use = (skin: Skin) => (b.skin = rig ? skin : null);
+  /** すその布は、左右のももにゆるくついて行く */
+  const hem: Skin = (x, y) => {
+    const w = step(0, -0.3, y - HIP) * 0.85;
+    const left = step(-0.07, 0.07, x);
+    return [[BONE.body, 1 - w], [BONE.thigh[0], w * left], [BONE.thigh[1], w * (1 - left)]];
+  };
   const k = look.height / 1.7;
   const w = look.build;
   // 座ると、腰の高さは座席で決まる（大きさを変えたあとに合うよう、kで割る）
@@ -301,6 +340,7 @@ export function buildPerson(look: Look, seated: boolean, wheel = false): THREE.B
 
   // 足
   for (const s of [-1, 1]) {
+    const i = s > 0 ? 0 : 1;
     const x = s * 0.083 * w * (look.legs ?? 1);
     const legColor = look.bottom === 'skirt' ? 0x2a2a30 : bottomColor;
     const thick = look.bottom === 'skirt' ? 0.8 : 1;
@@ -311,10 +351,16 @@ export function buildPerson(look: Look, seated: boolean, wheel = false): THREE.B
       b.tube([[knee[0], knee[1] - 0.012, knee[2] - 0.03], [knee[0], mix(knee[1], foot[1], 0.4), mix(knee[2], foot[2], 0.4)], foot], [0.055 * w, 0.056 * w, 0.05].map((r) => r * thick), legColor, 7);
       b.tube([[foot[0], 0.058 / k, foot[2] - 0.03], [foot[0], 0.056 / k, foot[2] + 0.05], [foot[0], 0.05 / k, foot[2] + 0.13]], [[0.036, 0.034], [0.042, 0.032], [0.036, 0.022]], look.shoes, 6);
     } else {
+      use((_, y) => {
+        const t = step(KNEE + 0.06, KNEE - 0.06, y);
+        return [[BONE.thigh[i], 1 - t], [BONE.shin[i], t]];
+      });
       b.tube([[x, hip + 0.02, 0], [x * 1.05, 0.48, 0.012], [x * 1.1, 0.1, -0.012]], [0.088 * w, 0.066 * w, 0.056].map((r) => r * thick), legColor, 10);
+      use(only(BONE.foot[i]));
       b.tube([[x * 1.15, 0.045, -0.055], [x * 1.25, 0.042, 0.06], [x * 1.35, 0.032, 0.155]], [[0.038, 0.042], [0.044, 0.038], [0.038, 0.026]], look.shoes, 7);
     }
   }
+  use(hem);
   if (look.bottom === 'skirt') {
     if (seated)
       b.tube([[0, hip + 0.02, -0.02], [0, hip, 0.13 / k], [0, hip - 0.015, 0.3 / k]], [[0.155 * w, 0.09], [0.17 * w, 0.085], [0.165 * w, 0.075]], bottomColor, 8, 18);
@@ -345,6 +391,7 @@ export function buildPerson(look: Look, seated: boolean, wheel = false): THREE.B
   sec(0.535, 0.08, 0.07, -0.004);
   b.tube(body, size, topColor, look.top === 'down' ? 34 : 18, 22, look.top === 'down' ? 0.07 : 0);
   const chest = b.slices;
+  if (!hemLong) use(only(BONE.body));
   // 首と、えり
   if (!look.headless) b.tube([[0, Y(0.52), -0.004], [0, Y(0.62), 0.004]], [0.05, 0.047], look.skin, 4, 14, 0, true);
   const shirt = look.top === 'suit' || look.top === 'blazer' || look.top === 'uniform' || look.top === 'coat';
@@ -377,9 +424,11 @@ export function buildPerson(look: Look, seated: boolean, wheel = false): THREE.B
   }
 
   // うで
+  use(only(BONE.body));
   const sleeve = 0.047 * mix(1, w, 0.6) + puff * 0.6;
   for (const s of [-1, 1]) {
     const mode = s > 0 ? look.left : look.right;
+    const i = s > 0 ? 0 : 1;
     const shoulder = new THREE.Vector3(s * (0.155 * w + puff * 0.5), Y(0.465), -0.004);
     let hand: THREE.Vector3;
     let hint = new THREE.Vector3(s * 0.5, -0.6, -0.5);
@@ -396,12 +445,24 @@ export function buildPerson(look: Look, seated: boolean, wheel = false): THREE.B
       hand = new THREE.Vector3(s * (0.195 * w + puff), Y(-0.025), 0.03);
       hint = new THREE.Vector3(s * 0.3, 0, -1);
     }
-    const e = elbow(shoulder, hand, hint);
+    if (rig) {
+      // まっすぐ下げた形で作り、あとで骨で動かす
+      shoulder.set(...shoulderAt(look, s));
+      hand = shoulder.clone().add(new THREE.Vector3(0, -ARM[0] - ARM[1], 0));
+      hint = new THREE.Vector3(0, 0, -1);
+      const bend = shoulder.y - ARM[0];
+      use((_, y) => {
+        const t = step(bend + 0.045, bend - 0.045, y);
+        return [[BONE.upper[i], 1 - t], [BONE.fore[i], t]];
+      });
+    }
+    const e = rig ? shoulder.clone().add(new THREE.Vector3(0, -ARM[0], 0)) : elbow(shoulder, hand, hint);
     const wrist = hand.clone().lerp(e, 0.1);
     b.tube([shoulder.toArray(), e.toArray(), wrist.toArray()] as P[], [sleeve * 1.12, sleeve * 0.95, sleeve * 0.74], topColor, look.top === 'down' ? 16 : 10, 12, look.top === 'down' ? 0.08 : 0);
     const d = hand.clone().sub(e).normalize();
     const tip = hand.clone().addScaledVector(d, 0.055);
     b.tube([wrist.toArray(), hand.clone().addScaledVector(d, 0.02).toArray(), tip.toArray()] as P[], [[0.024, 0.024], [0.034, 0.026], [0.022, 0.018]], look.skin, 5, 10, 0, true);
+    use(only(BONE.item[i]));
     if (mode === 'phone') {
       b.box(0.072, 0.145, 0.009, [hand.x, hand.y + 0.075, hand.z + 0.035], 0x17191d, 0.008, [-0.55, 0, 0]);
       b.box(0.064, 0.132, 0.004, [hand.x, hand.y + 0.0775, hand.z + 0.0305], 0xbfd4ea, 0.004, [-0.55, 0, 0]);
@@ -416,6 +477,7 @@ export function buildPerson(look: Look, seated: boolean, wheel = false): THREE.B
         b.tube([[hand.x + 0.03 + dx, top - 0.02, hand.z - 0.09], [hand.x + 0.01, hand.y - 0.012, hand.z], [hand.x + 0.03 + dx, top - 0.02, hand.z + 0.09]], [0.007, 0.007, 0.007], new THREE.Color(look.bagColor).multiplyScalar(0.7).getHex(), 10, 6);
     }
   }
+  use(only(BONE.body));
   if (look.bag === 'lap') {
     const z = 0.21;
     b.box(0.3, 0.24, 0.13, [0, Y(0.19), z], look.bagColor, 0.035, [-0.12, 0, 0]);
@@ -435,7 +497,8 @@ export function buildPerson(look: Look, seated: boolean, wheel = false): THREE.B
     b.tube([[x, Y(0.06), 0.03], [-0.09, Y(0.3), 0.128 * w + puff], [0.09, Y(0.515), 0.05], [0.1, Y(0.5), -0.05], [-0.06, Y(0.3), -0.12 * w - puff], [x, Y(0.06), 0.02]], [0.008, 0.008, 0.008, 0.008, 0.008, 0.008], 0x2a221d, 20, 6);
   }
 
-  if (!look.headless) head(b, look, Y(0.585), 0.004);
+  use(only(BONE.head));
+  if (!look.headless) head(b, rig ? { ...look, nod: 0, turn: 0 } : look, Y(0.585), 0.004);
   const geo = mergeGeometries(b.parts)!;
   geo.scale(k, k, k);
   return geo;

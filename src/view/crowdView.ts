@@ -1,8 +1,14 @@
 // 乗客と運転手。だれが、どんな服で、どんなしせいかを決めて並べる。
 import * as THREE from 'three';
-import { AISLE, BUS, CROWD } from '../config';
+import { AISLE, BUS, CROWD, LUGGAGE, RING } from '../config';
 import { makeRandom } from '../sim/random';
-import type { Placed } from '../sim/crowd';
+import type { People, Person } from '../sim/people';
+import { readerSpot } from '../sim/people';
+import { groundHeight } from '../sim/layout';
+import { luggageSlots } from '../sim/luggage';
+import { seatPlace } from '../sim/seats';
+import type { RingsView } from './ringsView';
+import { Rig } from './rigView';
 import { S } from './materials';
 import { pipe } from './parts';
 import { buildPerson, HIP, type Bag, type Hair, type Look, type Top } from './personView';
@@ -70,8 +76,8 @@ export function sideOverflow(mesh: THREE.Mesh): number {
 
 export interface CrowdView {
   people: THREE.Group;
-  /** すわっている人。輪といっしょに動かす */
-  seated: { mesh: THREE.Mesh; ring: number; seat: number }[];
+  /** 計算の結果に合わせて、全員を動かす。だれかが動いていたら true */
+  update(people: People, offsets: number[], dt: number): boolean;
   driver: THREE.Mesh;
   /** 自分の体（すわって下を見たときに見える） */
   me: THREE.Mesh;
@@ -79,22 +85,34 @@ export interface CrowdView {
   straps: THREE.Group;
 }
 
-export function buildCrowd(placed: Placed[]): CrowdView {
+/** 1人ぶんの見た目 */
+interface Actor {
+  /** 立つ・歩く・すわる途中の人形 */
+  rig: Rig | null;
+  /** すわっているときの人形 */
+  seat: THREE.Mesh | null;
+  bag: THREE.Object3D | null;
+}
+
+export function buildCrowd(model: People, rings: RingsView): CrowdView {
+  const placed = model.list;
   const rand = makeRandom(CROWD.seed + 1);
   const pick = <T,>(a: readonly T[]) => a[Math.floor(rand() * a.length)];
   const range = ([a, b]: [number, number]) => a + (b - a) * rand();
   const cloth = clothMaterial();
   const people = new THREE.Group();
-  const seated: CrowdView['seated'] = [];
+  const actors: Actor[] = [];
+  const grips = new Map<number, THREE.Vector3>(); // 立つ場所ごとの、つり革をにぎる所
   const straps = new THREE.Group();
   const strapZ: number[][] = RAIL_X.map(() => []);
 
   let last = -1;
   const used = kinds.map(() => 0); // 同じ色が続かないように、順番に使う
-  const makeLook = (i: number): Look => {
+  const makeLook = (i: number, kind?: number): Look => {
     // となりの人と同じ服の種類が続かないようにする
     let n = Math.floor(rand() * kinds.length);
     if (n === last) n = (n + 1 + Math.floor(rand() * (kinds.length - 1))) % kinds.length;
+    if (kind !== undefined) n = kind;
     last = n;
     const kd = kinds[n];
     const wearsScarf = rand() < kd.scarf;
@@ -112,8 +130,15 @@ export function buildCrowd(placed: Placed[]): CrowdView {
   };
 
   placed.forEach((p, i) => {
-    const look = makeLook(i);
-    if (p.seated) {
+    const sitting = p.state === 'sit';
+    const boards = p.state === 'queue';
+    // 先にゆずる人は、お年寄りの姿にする
+    const look = makeLook(i, p.priority ? kinds.length - 1 : undefined);
+    if (p.priority) Object.assign(look, { hair: look.hair === 'short' ? 'thin' : look.hair, hairColor: gray[i % 2] });
+    if (boards) {
+      Object.assign(look, { left: 'hang', right: 'hold', nod: 0.05 });
+      if (look.bag === 'backpack') look.bag = 'none';
+    } else if (sitting) {
       // 荷物は真ん中の荷物おき場へ。手もひざも空く。
       look.bag = 'none';
       const phone = rand() < 0.45;
@@ -122,8 +147,9 @@ export function buildCrowd(placed: Placed[]): CrowdView {
       if (phone) Object.assign(look, { nod: 0.42, turn: 0 });
       else if (rand() < 0.3) Object.assign(look, { nod: 0.5, turn: 0.1 }); // 居ねむり
       look.build = Math.min(look.build, 1.02);
-      if (p.ring === 0) look.legs = 0.8; // 2人がけでは、ひざをそろえる
+      if (p.ring === 0 || p.off) look.legs = 0.8; // 2人がけでは、ひざをそろえる
       look.height = Math.min(look.height, 1.74);
+      if (p.off) Object.assign(look, { left: 'lap', right: 'lap', nod: 0.1, turn: 0 }); // 降りるしたく
     } else {
       // 片手でつり革。とどく棒があれば、そこにつり革を下げる。
       const k = look.height / 1.7;
@@ -152,7 +178,7 @@ export function buildCrowd(placed: Placed[]): CrowdView {
         // 前にかかえる荷物が、前の人に当たるときは持たない
         const fx = p.x + Math.sin(p.yaw) * 0.3;
         const fz = p.z + Math.cos(p.yaw) * 0.3;
-        const blocked = fx > BUS.width - 0.06 || fx < 0.92 || placed.some((q) => q !== p && Math.hypot(q.x - fx, q.z - fz) < 0.24);
+        const blocked = fx > BUS.width - 0.06 || fx < 0.92 || placed.some((q) => q !== p && q.state === 'stand' && Math.hypot(q.x - fx, q.z - fz) < 0.24);
         if (blocked) look.bag = 'none';
       }
       // 手さげが通路や窓にはみ出すなら、持たない
@@ -164,27 +190,92 @@ export function buildCrowd(placed: Placed[]): CrowdView {
         if (look.bag === 'backpack') look.bag = 'none';
       }
     }
-    const mesh = new THREE.Mesh(buildPerson(look, p.seated), cloth);
-    mesh.position.set(p.x, p.seated ? 0.02 : 0, p.z);
-    mesh.rotation.y = p.yaw;
-    if (!p.seated && sideOverflow(mesh) > 0) {
-      // 腕や荷物が窓や通路に出る人は、手を体の前で組む
-      Object.assign(look, { left: 'lap', right: 'lap', bag: 'none' });
-      mesh.geometry.dispose();
-      mesh.geometry = buildPerson(look, false);
-      if (sideOverflow(mesh) > 0) {
-        // 組んだ手が出る人は、両手を横におろす。厚い上着もやめる
-        Object.assign(look, { left: 'hang', right: 'hang', build: 0.9, scarf: undefined, top: look.top === 'down' ? 'coat' : look.top });
-        mesh.geometry.dispose();
-        mesh.geometry = buildPerson(look, false);
-        // 靴の先などが少し残ったら、その分だけ（3cmまで）内側へ立たせる
-        mesh.position.x += Math.min(0.03, sideOverflow(mesh)) * (p.x > 1.5 ? -1 : 1);
+    // これから席にすわる人は、荷物を左手に持つ
+    if (p.wantsSeat) Object.assign(look, { bag: 'none', left: 'hang', legs: 0.8, build: Math.min(look.build, 1.02), height: Math.min(look.height, 1.74) });
+
+    const actor: Actor = { rig: null, seat: null, bag: null };
+    if (!sitting && !boards) {
+      // 腕や荷物が窓や通路に出ないか、形を作って調べる
+      const test = new THREE.Mesh(buildPerson(look, false), cloth);
+      test.position.set(p.x, 0, p.z);
+      test.rotation.y = p.yaw;
+      if (sideOverflow(test) > 0) {
+        Object.assign(look, { left: 'lap', right: 'lap', bag: 'none' });
+        test.geometry.dispose();
+        test.geometry = buildPerson(look, false);
+        // 組んだ手も出る人は、両手を横におろす。厚い上着もやめる
+        if (sideOverflow(test) > 0) Object.assign(look, { left: 'hang', right: 'hang', build: 0.9, scarf: undefined, top: look.top === 'down' ? 'coat' : look.top });
       }
+      test.geometry.dispose();
+      if (look.right === 'hold' && look.grip) grips.set(i, new THREE.Vector3(...look.grip).applyAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw).add(new THREE.Vector3(p.x, 0, p.z)));
     }
-    mesh.castShadow = mesh.receiveShadow = true;
-    people.add(mesh);
-    if (p.seated) seated.push({ mesh, ring: p.ring!, seat: p.seat! });
+    if (sitting || p.wantsSeat) {
+      const pose: Look = sitting ? look : { ...look, left: 'lap', right: 'lap', nod: 0.12, turn: 0 };
+      actor.seat = new THREE.Mesh(buildPerson(pose, true), cloth);
+      actor.seat.castShadow = actor.seat.receiveShadow = true;
+      people.add(actor.seat);
+    }
+    if (!sitting || p.off) {
+      actor.rig = new Rig(sitting ? { ...look, left: 'hang', right: 'hang' } : look, cloth);
+      people.add(actor.rig.mesh);
+    }
+    if (sitting && p.off) actor.bag = rings.ownBags.get(p.slot!) ?? null;
+    if (p.wantsSeat) actor.bag = rings.newBag(i);
+    if (actor.bag) people.add(actor.bag);
+    actors.push(actor);
   });
+
+  const hold = new THREE.Vector3();
+  const update: CrowdView['update'] = (now, offsets, dt) => {
+    let busy = false;
+    now.list.forEach((p, i) => {
+      const { rig, seat, bag } = actors[i];
+      const gone = p.state === 'gone';
+      const sat = p.state === 'sit';
+      if (!gone && !sat && (Math.hypot(p.vx, p.vz) > 0.03 || (p.state !== 'stand' && p.state !== 'queue'))) busy = true;
+      if (seat) {
+        seat.visible = sat;
+        seat.position.set(p.x, 0.02, p.z);
+        seat.rotation.y = p.yaw;
+      }
+      if (rig) {
+        rig.mesh.visible = !gone && !sat;
+        if (rig.mesh.visible) {
+          const place = p.ring >= 0 && p.sit > 0 ? seatPlace(p.ring, p.seat, offsets[p.ring]) : null;
+          const spot = p.goal === 'boardTap' ? readerSpot.board : readerSpot.exit;
+          rig.update(p, dt, groundHeight(p.x), {
+            grip: (p.home && grips.get(p.home.id)) ?? null,
+            reader: p.state === 'tap' ? new THREE.Vector3(spot.x, 1.12, spot.z) : null,
+            bagAt: p.state === 'take' || p.state === 'put' ? new THREE.Vector3(1.05, 1.02, p.z) : null,
+            carrying: !!bag && p.bagMove < 0.5,
+            seatHip: place && { ...place, y: 0.515 },
+          });
+        }
+      }
+      if (bag) placeBag(bag, p, rig!);
+    });
+    return busy;
+  };
+  /** 荷物：手から棚へ、背もたれをこえて動かす */
+  const placeBag = (bag: THREE.Object3D, p: Person, rig: Rig) => {
+    bag.visible = p.state !== 'gone';
+    const k = p.slot === null ? 0 : p.bagMove;
+    bag.userData.height ??= new THREE.Box3().setFromObject(bag).max.y - bag.position.y;
+    hold.copy(rig.hand).setY(rig.hand.y - bag.userData.height + 0.01);
+    const angle = p.yaw + Math.PI / 2;
+    if (k === 0) {
+      bag.position.copy(hold);
+      bag.rotation.y = angle;
+      return;
+    }
+    const s = luggageSlots(Math.floor(p.slot! / 10))[p.slot! % 10];
+    bag.position.set(
+      THREE.MathUtils.lerp(hold.x, RING.centerX, k),
+      THREE.MathUtils.lerp(hold.y, LUGGAGE.floorY, k) + Math.sin(Math.PI * k) * 0.45,
+      THREE.MathUtils.lerp(hold.z, s.z, k),
+    );
+    bag.rotation.y = Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - k);
+  };
 
   // 運転手：前（-z）を向いて、ハンドルをにぎる
   const driverLook: Look = {
@@ -225,5 +316,5 @@ export function buildCrowd(placed: Placed[]): CrowdView {
   );
   me.castShadow = me.receiveShadow = true;
   me.visible = false;
-  return { people, seated, driver, me, straps };
+  return { people, update, driver, me, straps };
 }

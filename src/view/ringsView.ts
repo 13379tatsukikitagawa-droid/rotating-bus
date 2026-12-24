@@ -197,18 +197,23 @@ export interface RingsView {
   base: THREE.Group;
   /** 動く席 */
   moving: THREE.Group;
-  /** ほかの人の荷物 */
+  /** ほかの人の荷物（動かないもの） */
   bags: THREE.Group;
+  /** 降りる人の荷物。棚の番号から引く */
+  ownBags: Map<number, THREE.Object3D>;
+  /** これから荷物を置く人のための、新しい荷物 */
+  newBag(i: number): THREE.Object3D;
   /** 自分の荷物 */
   myBag: THREE.Group;
   setOffset(ring: number, offset: number): void;
   setLamp(ring: number, lamp: Lamp): void;
 }
 
-export function buildRings(): RingsView {
+export function buildRings(movingSlots: Set<number>): RingsView {
   const base = new THREE.Group();
   const moving = new THREE.Group();
   const bags = new THREE.Group();
+  const ownBags = new Map<number, THREE.Object3D>();
   const rand = makeRandom(CROWD.seed + 9);
   const lamps = RINGS.map(() => new THREE.MeshBasicMaterial({ color: lampColors.idle, toneMapped: false }));
   const cloth = (c: number) => surface(c, 0.82, { bumpMap: S.wallLow.material.bumpMap, bumpScale: 0.5 }, 4);
@@ -273,6 +278,7 @@ export function buildRings(): RingsView {
       const id = ring * 10 + i;
       if ((LUGGAGE.emptySlots as readonly number[]).includes(id)) return;
       const bag = makeBag(id, colors[(id * 3 + ring) % colors.length], s.halfWidth, rand);
+      if (movingSlots.has(id)) return void ownBags.set(id, mergeStatic(bag));
       bag.position.set(s.x, LUGGAGE.floorY, s.z);
       bag.rotation.z = (rand() - 0.5) * 0.05;
       bags.add(bag);
@@ -299,6 +305,8 @@ export function buildRings(): RingsView {
     base: mergeStatic(base),
     moving,
     bags: mergeStatic(bags),
+    ownBags,
+    newBag: (i) => mergeStatic(makeBag(i, colors[(i * 2 + 1) % colors.length], 0.12, rand)),
     myBag,
     setOffset,
     setLamp: (ring, lamp) => lamps[ring].color.setHex(lampColors[lamp]),
