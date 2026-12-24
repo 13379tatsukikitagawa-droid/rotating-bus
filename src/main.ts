@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AISLE, BUS, FOV, LIGHT, LUGGAGE, PLAYER } from './config';
+import { AISLE, BUS, DOORS, FOV, LIGHT, LUGGAGE, PLAYER } from './config';
 import { Input } from './input';
 import { crowdObstacles } from './sim/crowd';
 import { Game, type Action, type Lamp } from './sim/game';
@@ -13,14 +13,26 @@ import { S, fitText, makeReflections, sign } from './view/materials';
 import { insideMeasures, topMeasures } from './view/measureView';
 import { buildOutside, makeSky } from './view/outsideView';
 import { mergeStatic } from './view/parts';
+import { lite, quality } from './view/quality';
 import { buildRings } from './view/ringsView';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view');
 
 // ---------- 絵の準備 ----------
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// 形を作るのに数秒かかることがあるので、先に「準備しています」を画面に出す
+await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 30)));
+let renderer: THREE.WebGLRenderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (e) {
+  $('loading').textContent = 'この端末では3Dを表示できません。別のブラウザで開いてください。';
+  throw e;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, quality.pixelRatio));
+// スマホでほかのアプリを開くと、3Dの記憶が消えることがある。そのときは開き直す
+canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => location.reload());
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = LIGHT.exposure;
 renderer.shadowMap.enabled = true;
@@ -38,7 +50,7 @@ const lamp = new THREE.DirectionalLight(0xfff1df, LIGHT.ceiling);
 lamp.position.set(BUS.width / 2 - 0.9, 7, BUS.zEnd / 2 + 1);
 lamp.target.position.set(BUS.width / 2, 0, BUS.zEnd / 2);
 lamp.castShadow = true;
-lamp.shadow.mapSize.set(2048, 2048);
+lamp.shadow.mapSize.set(quality.shadowMap, quality.shadowMap);
 Object.assign(lamp.shadow.camera, { left: -5.6, right: 5.6, top: 5.6, bottom: -5.6, near: 3, far: 9 });
 lamp.shadow.bias = -0.0006;
 lamp.shadow.normalBias = 0.012;
@@ -153,8 +165,10 @@ setMeasure(false);
 setPeople(true);
 
 function resize() {
-  const w = innerWidth;
-  const h = innerHeight;
+  // iPhoneはアドレスの欄が出たり消えたりするので、実際に見えている大きさを使う
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!w || !h) return;
   renderer.setSize(w, h, false);
   eye.aspect = w / h;
   eye.fov = w > h ? FOV.landscape : FOV.portrait;
@@ -181,7 +195,7 @@ function resize() {
   top.lookAt(c);
   top.updateProjectionMatrix();
 }
-addEventListener('resize', resize);
+new ResizeObserver(resize).observe(canvas);
 resize();
 
 // ---------- 画面の文字 ----------
@@ -201,18 +215,38 @@ const actionNames: Record<Action, string> = {
   takeBag: '荷物を取る',
 };
 const touch = matchMedia('(pointer: coarse)');
+/** 降り口は、今見ている向きから見てどちらか */
+function exitSide(): string {
+  const dx = -0.3 - game.pos.x;
+  const dz = (DOORS.exit.zStart + DOORS.exit.zEnd) / 2 - game.pos.z;
+  const { yaw } = game.look;
+  const front = -Math.sin(yaw) * dx - Math.cos(yaw) * dz;
+  const right = Math.cos(yaw) * dx - Math.sin(yaw) * dz;
+  const angle = Math.atan2(right, front);
+  if (Math.abs(angle) < 0.6) return '前';
+  if (Math.abs(angle) > 2.2) return '後ろ';
+  return angle > 0 ? '右' : '左';
+}
+// スマホでは、上のボタンを「メニュー」にしまう
+function setMenu(open: boolean) {
+  $('tools').classList.toggle('open', open);
+  $('menu').setAttribute('aria-expanded', String(open));
+  $('menu').textContent = open ? 'とじる' : 'メニュー';
+}
+$('menu').addEventListener('click', () => setMenu(!$('tools').classList.contains('open')));
+$('tools').addEventListener('click', (e) => (e.target as HTMLElement).closest('button') && setMenu(false));
 
 /** 今いちばん必要な一言だけを出す。ボタンにするときは action が入る。 */
 function hint(place: Place): { text: string; action: boolean } {
   const say = (text: string) => ({ text, action: false });
-  if (topView) return say('上から見た図');
+  if (topView) return say(touch.matches ? '「メニュー」からもどれます' : '上から見た図');
   const a = game.action();
   if (a) return { text: `${touch.matches ? '' : 'E：'}${actionNames[a]}`, action: true };
   if (game.phase === 'seated') return say(game.lamp(game.seat!.ring) === 'stand' ? '前の人が通るのを待つ' : '席が通路へ向かっています');
   if (game.phase !== 'walk') return say('');
   if (people.makeWay && showPeople) return say('通る人に、道をあける');
   if (place === 'outside') return say(game.rode ? '降りられました' : '「最初から」で、もう一度乗れます');
-  if (game.rode) return say(game.bag ? '席の荷物を取りにもどる' : '左の「降り口」から降りる');
+  if (game.rode) return say(game.bag ? '席の荷物を取りにもどる' : `${exitSide()}の「降り口」から降りる`);
   if (!input.looked && game.walked < 0.3) return say(touch.matches ? '右をなぞって見回す' : 'マウスか矢印キーで見回す');
   if (game.walked < 0.3) return say(touch.matches ? '左下のスティックで歩く' : 'W・A・S・D で歩く');
   const signs = floorSigns.filter((s) => s.m.visible);
@@ -277,7 +311,7 @@ let fpsTime = 0;
 let slow = 0;
 let tick = 0;
 let bagWas = -1;
-let shadowEvery = 3; // 影を計算し直す間かく（コマ）
+let shadowEvery = quality.shadowEvery; // 影を計算し直す間かく（コマ）
 
 renderer.setAnimationLoop((now) => {
   const real = (now - last) / 1000;
@@ -286,6 +320,7 @@ renderer.setAnimationLoop((now) => {
   tick++;
 
   if (game.phase === 'walk' || game.phase === 'seated') input.update(dt);
+  document.body.classList.toggle('still', game.phase !== 'walk' || topView);
   game.update(dt, topView && game.phase === 'walk' ? { x: 0, z: 0 } : input.move());
   const pos = game.pos;
 
@@ -339,18 +374,19 @@ renderer.setAnimationLoop((now) => {
   $<HTMLButtonElement>('hint').disabled = !h.action;
   showLamp();
 
+  if (tick === 2) $('loading').remove();
   frames++;
   fpsTime += real;
   if (fpsTime >= 1) {
     const fps = frames / fpsTime;
     setText('fps', `毎秒 ${Math.round(fps)} コマ`);
     // 重いときは、まず影をへらし、それから絵の細かさを少しずつ下げる。文字の大きさは変わらない。
-    slow = fps < 40 ? slow + 1 : 0;
+    slow = fps < (lite ? 32 : 40) ? slow + 1 : 0;
     if (slow >= 3 && shadowEvery < 12) {
       shadowEvery *= 2;
       slow = 0;
-    } else if (slow >= 3 && renderer.getPixelRatio() > 1) {
-      renderer.setPixelRatio(Math.max(1, renderer.getPixelRatio() - 0.25));
+    } else if (slow >= 3 && renderer.getPixelRatio() > quality.minPixelRatio) {
+      renderer.setPixelRatio(Math.max(quality.minPixelRatio, renderer.getPixelRatio() - 0.25));
       resize();
       slow = 0;
     }

@@ -27,6 +27,9 @@ export class Input {
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
+    // スマホ：指で拡大したり、ページを引っぱったり、長押しで選んだりしないようにする
+    addEventListener('contextmenu', (e) => e.preventDefault());
+    for (const name of ['gesturestart', 'touchmove']) document.addEventListener(name, (e) => e.cancelable && e.preventDefault(), { passive: false });
 
     // 押したまま動かす＝見回す、短く押す＝「今できること」をする
     let drag: { id: number; moved: number; locked: boolean } | null = null;
@@ -75,6 +78,7 @@ export class Input {
       knob.style.transform = `translate(${this.stick.x * 40}px, ${this.stick.y * 40}px)`;
     };
     stick.addEventListener('pointerdown', (e) => {
+      if (finger !== null) return;
       finger = e.pointerId;
       stick.setPointerCapture(e.pointerId);
       push(e);
@@ -88,6 +92,13 @@ export class Input {
     };
     stick.addEventListener('pointerup', release);
     stick.addEventListener('pointercancel', release);
+    // 電話などで画面が切りかわったら、歩くのをやめる
+    document.addEventListener('visibilitychange', () => {
+      finger = null;
+      drag = null;
+      this.stick = { x: 0, y: 0 };
+      knob.style.transform = '';
+    });
   }
 
   private async lock(canvas: HTMLCanvasElement) {

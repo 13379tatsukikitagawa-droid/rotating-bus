@@ -4,21 +4,29 @@
 <meta charset="utf-8">
 <title>回転バスの3D体験</title>
 <meta name="claude:search" content="冬の夕方の満員バスに、一人称で乗る3D試作です。荷物を真ん中に置いて席にすわると、席が回って窓側へ行き、降車ボタンを押すと通路の前まで運ばれます。ほかの乗客も、降りる・よける・席をゆずる・乗る動きをします。前は2人がけの席、後ろは長丸の青いソファーです。上からの図と寸法も見られます。">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2a2a30">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="回転バス">
+<meta name="format-detection" content="telephone=no">
 <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
 <canvas id="view" aria-label="バスの車内"></canvas>
 <div id="info">
-  <p id="place">バスを準備しています</p>
+  <p id="place"></p>
   <p id="fps"></p>
 </div>
+<p id="loading" role="status">バスを準備しています</p>
 <div id="lamp" role="status" hidden>
   <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path id="lamp-icon" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d=""/></svg>
   <span id="lamp-text"></span>
 </div>
 <button id="hint" type="button"></button>
 <div id="stick" aria-hidden="true"><div id="knob"></div></div>
+<button id="menu" type="button" aria-expanded="false" aria-controls="tools">メニュー</button>
 <div id="tools">
   <button id="btn-top" type="button">上から見る<kbd>T</kbd></button>
   <button id="btn-measure" type="button">寸法<kbd>M</kbd></button>

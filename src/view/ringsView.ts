@@ -7,6 +7,7 @@ import { makeRandom } from '../sim/random';
 import { lapLength, outerRadius, ringCenterZ, seatPose, straightLength } from '../sim/ring';
 import { seatRail } from '../sim/seats';
 import { S, fitText, sign, surface, FONT } from './materials';
+import { cut } from './quality';
 import { box, extrudeUp, mergeStatic, pipe } from './parts';
 
 const lampColors: Record<Lamp, number> = { idle: 0xf4f6ff, moving: 0xff8a1f, stand: 0x35d07a };
@@ -49,7 +50,7 @@ class Sofa {
   private line: [number, number, number][];
   private mesh: THREE.Mesh;
   private seams: THREE.InstancedMesh;
-  private per = 20; // 1人ぶんの細かさ
+  private per = cut(20, 0.6, 12); // 1人ぶんの細かさ
   private cz: number;
   private pitch: number;
 
@@ -86,7 +87,7 @@ class Sofa {
 
     // となりの人との間の、ぬい目のひも
     const pts = this.line.slice(3, 16).map(([a, y]) => new THREE.Vector3(0, y, a));
-    this.seams = new THREE.InstancedMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.005, 6), S.piping.material, r.seats);
+    this.seams = new THREE.InstancedMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), cut(40, 0.6, 16), 0.005, cut(6, 0.7, 4)), S.piping.material, r.seats);
     this.seams.frustumCulled = false;
     this.group.add(this.mesh, this.seams);
     this.update(0);

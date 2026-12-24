@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RINGS, SOFA } from '../config';
+import { cut } from './quality';
 
 type P = [number, number, number];
 type R = number | [number, number];
@@ -98,6 +99,9 @@ class Builder {
 
   /** 点をなめらかにつないだ、太さの変わる管。はしは丸く閉じる。 */
   tube(points: P[], radii: R[], color: number, rings = 10, seg = 12, ripple = 0, smooth = false) {
+    const bumps = rings / 4; // もこもこの数は、分け方をへらしても変えない
+    rings = cut(rings, ripple ? 0.75 : 0.55, 3);
+    seg = cut(seg, 0.6, 6);
     const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)), false, 'centripetal');
     const rad = (t: number): [number, number] => {
       const f = t * (radii.length - 1);
@@ -114,7 +118,7 @@ class Builder {
     const at = (t: number) => curve.getPoint(t);
     const dir = (t: number) => curve.getTangent(t).normalize();
     const cap = (t: number, sign: number): Ring[] =>
-      [1, 0.75, 0.4].map((k) => {
+      (cut(3, 0.7, 2) === 3 ? [1, 0.75, 0.4] : [1, 0.6]).map((k) => {
         const r = rad(t);
         const depth = Math.min(r[0], r[1]) * 0.7;
         const d = dir(t);
@@ -125,7 +129,7 @@ class Builder {
     for (let i = 0; i <= rings; i++) {
       const t = i / rings;
       const r = rad(t);
-      const w = ripple ? 1 + ripple * Math.abs(Math.sin(t * Math.PI * (rings / 4))) - ripple * 0.5 : 1;
+      const w = ripple ? 1 + ripple * Math.abs(Math.sin(t * Math.PI * bumps)) - ripple * 0.5 : 1;
       list.push({ c: at(t), t: dir(t), r: [r[0] * w, r[1] * w] });
     }
     list.push(...cap(1, 1).reverse());
@@ -178,7 +182,7 @@ class Builder {
     const pos: number[] = [];
     const uv: number[] = [];
     const idx: number[] = [];
-    const n = 18;
+    const n = cut(18, 0.5, 6);
     for (let i = 0; i <= n; i++) {
       const f = (i / n) * (rows.length - 1);
       const j = Math.min(rows.length - 2, Math.floor(f));
@@ -208,7 +212,7 @@ class Builder {
   }
 
   box(w: number, h: number, d: number, at: P, color: number, round = 0.02, rot: P = [0, 0, 0]) {
-    const geo = new RoundedBoxGeometry(w, h, d, 2, Math.min(round, w / 2.1, h / 2.1, d / 2.1));
+    const geo = new RoundedBoxGeometry(w, h, d, cut(2, 0.5, 1), Math.min(round, w / 2.1, h / 2.1, d / 2.1));
     geo.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...rot)));
     geo.translate(...at);
     return this.add(geo, color);
@@ -231,7 +235,7 @@ function head(b: Builder, look: Look, neckY: number, leanZ: number) {
   const before = b.parts.length;
   const cy = 0.135; // 首の上から、頭の中心まで
   // 頭：あごへ向かって細くする
-  const skull = new THREE.SphereGeometry(1, 24, 18);
+  const skull = new THREE.SphereGeometry(1, cut(24, 0.7, 8), cut(18, 0.7, 8));
   const p = skull.getAttribute('position');
   for (let i = 0; i < p.count; i++) {
     const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
@@ -246,7 +250,7 @@ function head(b: Builder, look: Look, neckY: number, leanZ: number) {
   b.add(skull, look.skin, true);
   // 目だけの、かんたんな顔
   for (const s of [-1, 1]) {
-    const dot = new THREE.SphereGeometry(1, 10, 8);
+    const dot = new THREE.SphereGeometry(1, cut(10, 0.7, 6), cut(8, 0.7, 5));
     dot.scale(0.0072, 0.0095, 0.004);
     dot.rotateY(s * 0.33);
     dot.translate(s * 0.029, cy + 0.004, 0.0925);
@@ -275,7 +279,7 @@ function head(b: Builder, look: Look, neckY: number, leanZ: number) {
 
   // 髪：頭より少し大きい球の、顔の部分だけをへこませる
   const capHair = (size: number, front: number, back: number, color: number, y = 0.012) => {
-    const g = new THREE.SphereGeometry(1, 32, 24);
+    const g = new THREE.SphereGeometry(1, cut(32, 0.65, 8), cut(24, 0.65, 8));
     const q = g.getAttribute('position');
     const step = (a: number, c: number, v: number) => {
       const t = Math.min(1, Math.max(0, (v - a) / (c - a)));

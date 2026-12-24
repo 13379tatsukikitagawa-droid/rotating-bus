@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { S, worldUV, type Surface } from './materials';
+import { cut } from './quality';
 
 export type Vec3 = [number, number, number];
 
@@ -19,7 +20,7 @@ export function box(
   s: Surface, round = 0, shadow = true,
 ): THREE.Mesh {
   const [w, h, d] = [x1 - x0, y1 - y0, z1 - z0];
-  const geo = round > 0 ? new RoundedBoxGeometry(w, h, d, 3, round) : new THREE.BoxGeometry(w, h, d);
+  const geo = round > 0 ? new RoundedBoxGeometry(w, h, d, cut(3, 0.4, 1), round) : new THREE.BoxGeometry(w, h, d);
   geo.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
   return solid(geo, s, shadow);
 }
@@ -37,7 +38,7 @@ export function pipe(points: Vec3[], radius: number, s: Surface = S.steel, bend 
     from = b;
   }
   path.add(new THREE.LineCurve3(from, v[v.length - 1]));
-  const geo = new THREE.TubeGeometry(path, Math.max(1, (v.length - 2) * 24), radius, 12);
+  const geo = new THREE.TubeGeometry(path, Math.max(1, (v.length - 2) * cut(24, 0.45, 8)), radius, cut(12, 0.6, 6));
   const mesh = new THREE.Mesh(geo, s.material);
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
@@ -51,8 +52,8 @@ export function extrudeUp(shape: THREE.Shape, y0: number, y1: number, s: Surface
     bevelSize: bevel,
     bevelThickness: bevel,
     bevelOffset: -bevel,
-    bevelSegments: 3,
-    curveSegments,
+    bevelSegments: cut(3, 0.4, 1),
+    curveSegments: cut(curveSegments, 0.6, 5),
   });
   geo.rotateX(Math.PI / 2);
   geo.translate(0, y1 - bevel, 0);

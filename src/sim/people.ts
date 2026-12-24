@@ -124,6 +124,8 @@ export class People {
   blockedByMe = 0;
   /** 自分が道をふさいでいるとき、よけるとよい向き（長さ1）。ふさいでいなければ null */
   makeWay: Point | null = null;
+  private lastWay: Point | null = null;
+  private wayTime = 0;
   private freeHomes: Home[] = [];
   private rest = 0;
 
@@ -133,6 +135,8 @@ export class People {
 
   reset() {
     const placed = placeCrowd();
+    this.lastWay = null;
+    this.wayTime = 0;
     this.time = this.rest = this.blockedByMe = this.calm = 0;
     this.log = [];
     this.freeHomes = [];
@@ -244,6 +248,9 @@ export class People {
 
     const was = this.list.map((p) => ({ x: p.x, z: p.z }));
     for (const p of this.list) this.act(p, dt, rings, me);
+    // よけ始めたら、しばらく続ける（行ったり来たりしないように）
+    if (this.makeWay) [this.lastWay, this.wayTime] = [this.makeWay, 0.8];
+    else if ((this.wayTime -= dt) > 0) this.makeWay = this.lastWay;
     this.keepApart(me);
     this.list.forEach((p, i) => {
       // 足の動きがぶれないよう、速さはなめらかにする
@@ -503,7 +510,11 @@ export class People {
     if (me.onFoot && p.stuck > 0.6) {
       const rx = me.x - p.x;
       const rz = me.z - p.z;
-      if (Math.hypot(rx, rz) < 0.6 && rx * dx + rz * dz > -0.1) {
+      const next = p.path[1];
+      if (next && me.x < 0.8 && Math.hypot(me.x - to.x, me.z - to.z) < 0.5 && Math.hypot(rx, rz) < 0.8) {
+        // 通路の曲がり角に自分がいる：相手がこれから行くほうと、反対側へ下がる
+        this.makeWay ??= { x: -0.6, z: next.z > to.z ? -0.8 : 0.8 };
+      } else if (Math.hypot(rx, rz) < 0.6 && rx * dx + rz * dz > -0.1) {
         // 通り道から、横へ外れる向き。通路では、いつも左の壁へ寄る
         const s = rx * dz - rz * dx >= 0 ? 1 : -1;
         this.makeWay ??= Math.abs(dz) > 0.6 && me.x < 0.8 ? { x: -1, z: 0 } : { x: dz * s, z: -dx * s };

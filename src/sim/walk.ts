@@ -78,8 +78,11 @@ export function walk(from: Point, dx: number, dz: number, radius: number, obstac
     p.x += dx / steps;
     p.z += dz / steps;
     for (let k = 0; k < 6; k++) for (const o of obstacles) pushOut(p, radius, o);
-    // せまい角で押し合って、まだめりこんでいたら、動く前に戻す
-    if (obstacles.some((o) => distanceTo(p, o) < radius - 1e-3)) return before;
+    // せまい角で押し合って、まだめりこんでいたら、動く前に戻す。
+    // ただし、動く前からめりこんでいて（人に押されたときなど）、今より深くならないなら動いてよい
+    const gap = (q: Point) => Math.min(...obstacles.map((o) => distanceTo(q, o)));
+    const now = gap(p);
+    if (now < radius - 1e-3 && now <= gap(before)) return before;
   }
   return p;
 }

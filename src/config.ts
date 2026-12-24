@@ -135,7 +135,7 @@ export const PEOPLE = {
   wantSeat: 6, // 次にすわりたい、立っている人の数（ほかの人は、すぐ降りるので立つ）
   priority: 2, // そのうち、先にゆずる人の数
   boarding: 5, // 乗ってくる人の数
-  nudgeSpeed: 0.35, // 自分が道をふさいだとき、そっと横へ寄る速さ
+  nudgeSpeed: 0.45, // 自分が道をふさいだとき、そっと横へ寄る速さ
 } as const;
 
 export const COLORS = {
