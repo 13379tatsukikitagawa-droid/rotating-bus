@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>回転バスの3D体験</title>
-<meta name="claude:search" content="冬の夕方の満員バスに、一人称で乗る3D試作です。はじめは、ふつうのバスで何度も「すみません」と言いながら降ります。まわりが怒り出す、まんがのような場面もあります。次に回転バスに乗ります。荷物を真ん中に置いて席にすわると、席が回って窓側へ行き、ドアが閉まってバスが走り出します。降車ボタンを押すと、着く前に通路の前まで運ばれ、停車してドアが開くと降りられます。ほかの乗客も、降りる・よける・席をゆずる・乗る動きをします。前は2人がけの席、後ろは長丸の青いソファーです。上からの図と寸法も見られます。">
+<meta name="claude:search" content="冬の夕方の満員バスに、一人称で乗る3D試作です。はじめは、ふつうのバスで何度も「すみません」と言いながら降ります。前へ進むと、人が次々にどいていきます。最後に囲まれてボコボコにされる、まんがのような場面もあります。次に回転バスに乗ります。荷物を真ん中に置いて席にすわると、席が回って窓側へ行き、ドアが閉まってバスが走り出します。降車ボタンを押すと、着く前に通路の前まで運ばれ、停車してドアが開くと降りられます。ほかの乗客も、降りる・よける・席をゆずる・乗る動きをします。前は2人がけの席、後ろは長丸の青いソファーです。上からの図と寸法も見られます。">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#2a2a30">
 <meta name="mobile-web-app-capable" content="yes">
@@ -28,18 +28,24 @@
 <p id="caption" role="status"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M4 9.5v5h4l5 4v-13l-5 4zM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg><span id="caption-text"></span></p>
 <div id="bubbles" aria-hidden="true"></div>
 <div id="pow" aria-hidden="true" hidden>
+  <div id="dust"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="hits"></div>
   <div id="stars"><i>★</i><i>★</i><i>★</i><i>★</i><i>★</i></div>
-  <svg viewBox="-160 -120 320 240"><path id="burst" fill="#fff" stroke="#16191c" stroke-width="7" stroke-linejoin="round" d=""/><text y="18" text-anchor="middle">ポカッ！</text></svg>
+  <svg id="final" viewBox="-160 -120 320 240"><path id="burst" fill="#fff" stroke="#16191c" stroke-width="7" stroke-linejoin="round" d=""/><text y="13" text-anchor="middle">ドッカーン！</text></svg>
   <p>※ まんがのような、大げさな表現です</p>
 </div>
+<div id="sorries" aria-hidden="true"></div>
 <p id="speech" role="status"></p>
 <div id="result" role="status" hidden>
   <p>やっと、降りられた…</p>
   <dl><div><dt>立ってから降りるまで</dt><dd id="res-time"></dd></div><div><dt>「すみません」</dt><dd id="res-sorry"></dd></div></dl>
-  <small>「ポカッ」の時間は入れていません。<wbr>これはシミュレーションの結果です。</small>
+  <small>最後のボコボコは、大げさな作り話なので、<wbr>時間に入れていません。<wbr>これはシミュレーションの結果です。</small>
 </div>
 <button id="hint" type="button"></button>
-<div id="stick" aria-hidden="true"><div id="knob"></div></div>
+<div id="zone" aria-hidden="true"><div id="stick">
+  <svg viewBox="0 0 128 128"><g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M54 21l10-10 10 10"/><path d="M12 72a26 26 0 0 1 8-20M10 60l2 12 11-5"/><path d="M116 72a26 26 0 0 0-8-20M118 60l-2 12-11-5"/></g></svg>
+  <div id="knob"></div>
+</div></div>
 <button id="menu" type="button" aria-expanded="false" aria-controls="tools">メニュー</button>
 <div id="tools">
   <button id="btn-bus" type="button">回転バス<kbd>B</kbd></button>
@@ -47,6 +53,7 @@
   <button id="btn-measure" type="button">寸法<kbd>M</kbd></button>
   <button id="btn-people" type="button">乗客<kbd>P</kbd></button>
   <button id="btn-sound" type="button">音<kbd>N</kbd></button>
+  <button id="btn-look" type="button"><span id="look-text"></span></button>
   <button id="btn-reset" type="button">最初から<kbd>R</kbd></button>
 </div>
 <script type="module" src="/src/main.ts"></script>

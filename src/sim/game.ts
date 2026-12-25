@@ -1,16 +1,18 @@
 // 自分（プレイヤー）の動き：歩く、荷物を置く、すわる、運ばれる、立つ、降りる。
 // 画面には関係しないので、テストで最後まで動かせる。
-import { CROWD, DRIVE, LUGGAGE, PEOPLE, PLAYER, RING, RINGS } from '../config';
+import { CROWD, DRIVE, FARE, LUGGAGE, PEOPLE, PLAYER, RING, RINGS, TAP } from '../config';
 import { luggageSlots } from './luggage';
 import { crowdObstacles } from './crowd';
 import { Drive } from './drive';
-import { busObstacles, inDoorway, placeOf, wallsNow } from './layout';
+import type { Cue } from './cues';
+import { busObstacles, inDoorway, padOf, placeOf, shutDoors, wallsNow } from './layout';
 import type { People, PlayerInfo } from './people';
 import { distanceToBag, distanceToWindow, isAtAisle, seatPlace, turnProgress, turnTime } from './seats';
+import { Tap } from './tap';
 import { walk, type Obstacle, type Point } from './walk';
 
-export type Phase = 'walk' | 'putBag' | 'turn' | 'sit' | 'seated' | 'rise' | 'takeBag';
-export type Action = 'putBag' | 'sit' | 'button' | 'rise' | 'takeBag';
+export type Phase = 'walk' | 'putBag' | 'turn' | 'sit' | 'seated' | 'rise' | 'takeBag' | 'tap';
+export type Action = 'putBag' | 'sit' | 'button' | 'rise' | 'takeBag' | 'tap';
 /** wait = 席は通路側に着いたが、バスがまだ止まっていない */
 export type Lamp = 'idle' | 'moving' | 'wait' | 'stand';
 
@@ -50,6 +52,10 @@ export class Game {
   pressed = false;
   rode = false;
   walked = 0;
+  /** 降りるときの、ICカードのタッチ */
+  readonly tap = new Tap(padOf(FARE.exitReader));
+  /** これから鳴らす音 */
+  extra: Cue[] = [];
 
   private t = 0;
   private wait = 0;
@@ -77,6 +83,8 @@ export class Game {
     this.pressed = this.rode = false;
     this.walked = this.t = this.clock = this.wait = this.hold = 0;
     this.toWindow = false;
+    this.tap.reset();
+    this.extra.length = 0;
     this.drive.reset();
     this.lastFacing = null;
     this.slots = Array.from({ length: 20 }, (_, i) => ((LUGGAGE.emptySlots as readonly number[]).includes(i) ? null : 0));
@@ -94,10 +102,20 @@ export class Game {
 
   /** 立って、体がぶつかる物 */
   private solid(): Obstacle[] {
-    const fixed = wallsNow(this.pos, this.drive, busObstacles);
+    // 席から立った人は、ICカードをタッチしてから降りる
+    const fixed = [...wallsNow(this.pos, this.drive, busObstacles), ...(this.unpaid ? shutDoors : [])];
     if (!this.people) return fixed;
     const up = this.people.list.filter((p) => p.state !== 'sit' && p.state !== 'gone' && Math.abs(p.z - this.pos.z) < 3);
     return [...fixed, ...crowdObstacles(up.map((p) => ({ ...p, seated: false })), 0.012)];
+  }
+
+  /** 降り口の近くにいて、ICカードをタッチできる */
+  get atReader() {
+    const { x, z } = this.pos;
+    return x > 0 && z > TAP.zone.z0 && z < TAP.zone.z1 && this.tap.near(this.pos);
+  }
+  private get unpaid() {
+    return this.rode && !this.tap.paid && !this.outside;
   }
 
   /** 席の前（立つ場所）に、ほかの人がいないか */
@@ -145,7 +163,10 @@ export class Game {
       return this.lamp(this.seat!.ring) === 'stand' && this.frontFree() ? 'rise' : null;
     }
     if (this.phase !== 'walk') return null;
-    if (this.rode) return this.bag && Math.hypot(this.bag.x - this.pos.x, this.bag.z - this.pos.z) < 1.35 ? 'takeBag' : null;
+    if (this.rode) {
+      if (this.bag && Math.hypot(this.bag.x - this.pos.x, this.bag.z - this.pos.z) < 1.35) return 'takeBag';
+      return this.unpaid && this.atReader ? 'tap' : null;
+    }
     if (this.bag) {
       // 荷物を置いた輪の席だけに、すわる
       const s = this.nearSeat();
@@ -199,7 +220,10 @@ export class Game {
       this.pressed = true;
       this.goToBag();
     } else if (a === 'rise') this.phase = 'rise';
-    else this.phase = 'takeBag';
+    else if (a === 'tap') {
+      this.phase = 'tap';
+      this.tap.start(this.look, this.pos, this.eye);
+    } else this.phase = 'takeBag';
   }
 
   /** 降車ボタン：自分の荷物の前まで回す */
@@ -265,7 +289,7 @@ export class Game {
     if (this.phase === 'walk') {
       if (!move.x && !move.z) {
         // ドアの所で止まったら、じゃまにならない所へそっと進む（降りた人は歩道の奥へ、乗っている人は通路へ）
-        const out = this.outside || (this.atDoor && this.rode);
+        const out = this.outside || (this.atDoor && this.tap.paid);
         const dir = out && this.pos.x > PLAYER.clearOfDoor ? -1 : this.atDoor ? 1 : 0;
         if (dir) this.pos = walk(this.pos, dir * PEOPLE.nudgeSpeed * dt, 0, PLAYER.radius, this.solid());
         return;
@@ -274,6 +298,12 @@ export class Game {
       const next = walk(this.pos, move.x * step, move.z * step, PLAYER.radius, this.solid());
       this.walked += Math.hypot(next.x - this.pos.x, next.z - this.pos.z);
       this.pos = next;
+      return;
+    }
+    if (this.phase === 'tap') {
+      const now = this.tap.update(dt, this.look);
+      if (now === 'beep') this.extra.push('tap');
+      else if (now === 'done') this.phase = 'walk';
       return;
     }
     if (this.phase === 'putBag' || this.phase === 'takeBag') {

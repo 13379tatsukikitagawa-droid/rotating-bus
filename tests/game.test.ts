@@ -63,6 +63,12 @@ function ride(ring: number, pressAfter: number) {
   wait(g, () => g.phase === 'walk');
   const exit = (DOORS.exit.zStart + DOORS.exit.zEnd) / 2;
   walkUntil(g, 0, ring ? -1 : 1, () => (ring ? g.pos.z <= exit : g.pos.z >= exit));
+  // ICカードをタッチするまで、降りられない
+  for (let i = 0; i < 120; i++) g.update(dt, { x: -1, z: 0 });
+  expect(placeOf(g.pos)).toBe('aisle');
+  act(g, 'tap');
+  wait(g, () => g.phase === 'walk');
+  expect(g.extra).toEqual(['tap']);
   walkUntil(g, -1, 0, () => placeOf(g.pos) === 'outside');
   // 降りたあと、立ち止まっていても、バスはドアを閉めて走り去る
   wait2(g, () => g.busGone);
@@ -142,6 +148,7 @@ describe('ほかの乗客が動く中で、最初から最後まで', () => {
     wait(g, () => g.phase === 'walk');
     const exit = (DOORS.exit.zStart + DOORS.exit.zEnd) / 2;
     for (let i = 0; i < 60 * 60 && placeOf(g.pos) !== 'outside'; i++) {
+      if (g.action() === 'tap') g.do();
       const dz = exit - g.pos.z;
       g.update(dt, Math.abs(dz) > 0.15 ? { x: g.pos.x > 0.35 ? -0.4 : Math.sin(i / 50) * 0.3, z: Math.sign(dz) } : { x: -1, z: 0 });
     }

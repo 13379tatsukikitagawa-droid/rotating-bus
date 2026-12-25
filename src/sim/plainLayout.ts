@@ -59,5 +59,3 @@ export const plainStanding: Spot[] = (() => {
   for (let i = 0; i < 60; i++) solve(bodies, plainObstacles);
   return bodies.map(({ x, z, yaw }) => ({ x, z, yaw }));
 })();
-/** 降り口の前に立っている人 */
-export const doorPeople = [4, 5, 6];

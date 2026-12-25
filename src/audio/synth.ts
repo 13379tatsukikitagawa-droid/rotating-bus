@@ -159,6 +159,7 @@ export class Synth {
     this.rings.forEach((g, i) => to(g.gain, h.gone ? 0 : SOUND.turn * (h.turning[i] ?? 0), 0.08));
   }
 
+  private hits = 0;
   play(cue: Cue) {
     if (cue === 'press') {
       // 降車ボタン：「ピンポン」
@@ -170,7 +171,19 @@ export class Synth {
       this.bell(659, 0.22, SOUND.chime, 0.9);
     } else if (cue === 'tut') this.hiss(0, 0.07, 3400, SOUND.tut);
     else if (cue === 'grumble') this.grumble();
-    else if (cue === 'swing') this.slide(260, 900, 0, 0.18, SOUND.bonk * 0.3);
+    else if (cue === 'tap') {
+      // ICカードの「ピッ」
+      this.bell(2093, 0, SOUND.tap, 0.16);
+      this.bell(2093, 0.11, SOUND.tap, 0.22);
+    } else if (cue === 'sorry') {
+      // 「すみません」と小声で言うような、やわらかい4つの音
+      [392, 440, 415, 370].forEach((f, i) => this.slide(f, f * 0.94, i * 0.085, 0.11, SOUND.sorry));
+    } else if (cue === 'hit') {
+      // 「ボカッ」：低い音と、手が当たる短い音。毎回、少し高さを変える
+      const k = 0.85 + (this.hits++ % 4) * 0.12;
+      this.slide(430 * k, 95, 0, 0.16, SOUND.bonk);
+      this.slide(1100 * k, 320, 0, 0.05, SOUND.bonk * 0.45);
+    } else if (cue === 'thud') this.slide(170, 55, 0, 0.3, SOUND.bonk);
     else if (cue === 'bonk') {
       // まんがの「ポカッ」：木をたたくような音と、星が回る音
       this.slide(760, 210, 0, 0.2, SOUND.bonk);

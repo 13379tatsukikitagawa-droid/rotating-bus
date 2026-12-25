@@ -18,6 +18,8 @@ export interface Shared {
   eye: THREE.PerspectiveCamera;
   touch: MediaQueryList;
   looked(): boolean;
+  /** その向きへ、なめらかに視界を回す */
+  face(yaw: number): void;
   /** もう1つのバスへ移る */
   change(): void;
 }
@@ -33,6 +35,10 @@ export interface Stage {
   readonly canLook: boolean;
   readonly canWalk: boolean;
   act(): void;
+  /** 次に行く所。スマホで前へ進むと、そちらをゆっくり向く。なければ null */
+  guide(): Point | null;
+  /** たたかれたり、ぶつかったりしたときの、画面のゆれ（ラジアン） */
+  jolt?(): { pitch: number; yaw: number; roll: number };
   setPeople(on: boolean): void;
   /** 物や人を動かす。影を計算し直すなら true */
   frame(dt: number, topView: boolean): boolean;
@@ -43,6 +49,14 @@ export interface Stage {
 }
 
 export const placeNames: Record<Place, string> = { outside: '外の歩道', door: 'ドア', driver: '運転席の横', aisle: '通路', standing: '立つ場所', ring: '座席' };
+
+/** そこを見るための、視界の向き */
+export const yawTo = (from: Point, to: Point) => Math.atan2(from.x - to.x, from.z - to.z);
+/** 今見ている向きから、どれだけずれているか（ラジアン） */
+export function offBy(from: Point, to: Point, yaw: number) {
+  const d = yawTo(from, to) - yaw;
+  return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+}
 
 /** 降り口は、今見ている向きから見てどちらか */
 export function exitSide(pos: Point, yaw: number): string {

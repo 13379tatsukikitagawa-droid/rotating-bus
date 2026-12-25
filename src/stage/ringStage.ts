@@ -1,6 +1,6 @@
 // 回転バス：席が回って、降りる人を通路の前まで運ぶ。
 import * as THREE from 'three';
-import { AISLE, LUGGAGE, PLAYER } from '../config';
+import { AISLE, DOORS, LUGGAGE, PLAYER } from '../config';
 import { crowdObstacles } from '../sim/crowd';
 import { Game, type Action } from '../sim/game';
 import { obstaclesDoorsShut } from '../sim/layout';
@@ -8,11 +8,12 @@ import { People } from '../sim/people';
 import { isAtAisle, seatPlace } from '../sim/seats';
 import { distanceTo, freeWidth } from '../sim/walk';
 import { buildBus } from '../view/busView';
+import { buildCard } from '../view/cardView';
 import { buildCrowd } from '../view/crowdView';
 import { fitText, sign } from '../view/materials';
 import { insideMeasures, topMeasures } from '../view/measureView';
 import { buildRings } from '../view/ringsView';
-import { assemble, exitSide, placeNames, type Hint, type Shared, type Stage } from './stage';
+import { assemble, exitSide, offBy, placeNames, yawTo, type Hint, type Shared, type Stage } from './stage';
 
 const actionNames: Record<Action, string> = {
   putBag: '荷物を真ん中に置く',
@@ -20,9 +21,10 @@ const actionNames: Record<Action, string> = {
   button: '降車ボタンを押す',
   rise: '立つ',
   takeBag: '荷物を取る',
+  tap: 'ICカードをタッチする',
 };
 
-export function ringStage({ look, eye, touch, looked }: Shared) {
+export function ringStage({ look, eye, touch, looked, face }: Shared) {
   const group = new THREE.Group();
   const people = new People();
   const game = new Game(people, look);
@@ -34,7 +36,8 @@ export function ringStage({ look, eye, touch, looked }: Shared) {
   crowd.people.add(rings.bags); // 荷物は、乗客といっしょに出したり消したりする
   const inside = insideMeasures();
   const above = topMeasures();
-  group.add(body, roof, bus.leaves, rings.base, rings.moving, rings.myBag, crowd.people, crowd.driver, crowd.me, inside, above);
+  const card = buildCard(game.tap);
+  group.add(card.group, body, roof, bus.leaves, rings.base, rings.moving, rings.myBag, crowd.people, crowd.driver, crowd.me, inside, above);
   let showPeople = true;
 
   // 空いている席の前の、床の案内
@@ -94,6 +97,11 @@ export function ringStage({ look, eye, touch, looked }: Shared) {
 
   const shownOffset = [NaN, NaN];
   let bagWas = -1;
+  let tapping = false;
+  const exit = { x: -1, z: (DOORS.exit.zStart + DOORS.exit.zEnd) / 2 };
+  /** 見えている「すわれます」のうち、いちばん近い所 */
+  const nearSign = () =>
+    floorSigns.filter((s) => s.m.visible).sort((a, b) => Math.abs(a.m.position.z - game.pos.z) - Math.abs(b.m.position.z - game.pos.z))[0]?.m.position;
 
   const stage: Stage = {
     name: 'ring', group, roof, bus, inside, above, game,
@@ -103,7 +111,16 @@ export function ringStage({ look, eye, touch, looked }: Shared) {
     get canWalk() {
       return game.phase === 'walk';
     },
-    act: () => game.do(),
+    act() {
+      if (game.action()) return game.do();
+      const to = touch.matches && game.phase === 'walk' ? (stage.guide() ?? nearSign()) : null;
+      if (to) face(yawTo(game.pos, to));
+    },
+    guide() {
+      if (game.phase !== 'walk' || !game.rode || game.outside) return null;
+      if (game.bag) return game.bag;
+      return game.tap.paid ? exit : game.atReader ? null : { x: 0.4, z: exit.z };
+    },
     setPeople(on) {
       showPeople = on;
       crowd.people.visible = on;
@@ -123,6 +140,10 @@ export function ringStage({ look, eye, touch, looked }: Shared) {
       });
       if (showPeople && crowd.update(people, game.rings.map((r) => r.offset), dt)) shadow = true;
       placeMyBag(topView);
+      card.update(eye, !topView);
+      // タッチが終わったら、降り口のほうへ向き直る
+      if (tapping && game.phase === 'walk' && touch.matches) face(yawTo(game.pos, exit));
+      tapping = game.phase === 'tap';
       if (bagWas !== game.bagMove) {
         bagWas = game.bagMove;
         shadow = true;
@@ -164,14 +185,17 @@ export function ringStage({ look, eye, touch, looked }: Shared) {
       if (people.makeWay && showPeople) return say('通る人に、道をあける');
       if (game.atDoor && !game.outside && !game.rode) return say('ドアから、少しはなれる');
       if (place === 'outside') return say(game.rode && !game.busGone ? '降りられました' : '「最初から」で、もう一度乗れます');
-      if (game.rode) return say(game.bag ? '席の荷物を取りにもどる' : `${exitSide(game.pos, look.yaw)}の「降り口」から降りる`);
-      if (!looked() && game.walked < 0.3) return say(touch.matches ? '右をなぞって見回す' : 'マウスか矢印キーで見回す');
-      if (game.walked < 0.3) return say(touch.matches ? '左下のスティックで歩く' : 'W・A・S・D で歩く');
+      const to = stage.guide();
+      const away = touch.matches && to && offBy(game.pos, to, look.yaw) > 0.7;
+      if (game.rode && game.bag) return away ? { text: '荷物のほうを向く', action: true } : say('席の荷物を取りにもどる');
+      if (game.rode) return away ? { text: '「降り口」のほうを向く', action: true } : say(`${exitSide(game.pos, look.yaw)}の「降り口」へ進む`);
+      if (!looked() && game.walked < 0.3 && !touch.matches) return say('マウスか矢印キーで見回す');
+      if (game.walked < 0.3) return say(touch.matches ? '左の丸を上へたおして、前へ進む' : 'W・A・S・D で歩く');
       const signs = floorSigns.filter((s) => s.m.visible);
       if (!signs.length) return say('席が回ってくるのを待つ');
       // 見ている向きの後ろにしか席がないときは、そう伝える
       const ahead = (s: (typeof signs)[number]) => -Math.cos(game.look.yaw) * (s.m.position.z - game.pos.z);
-      if (signs.every((s) => ahead(s) < -0.7)) return say('後ろを向いて、「すわれます」の席へ');
+      if (signs.every((s) => ahead(s) < -0.7)) return touch.matches ? { text: '「すわれます」の席のほうを向く', action: true } : say('後ろを向いて、「すわれます」の席へ');
       return say('「すわれます」の席まで歩く');
     },
   };

@@ -123,7 +123,7 @@ function cardReader(f: { x0: number; x1: number; z0: number; z1: number }, title
   g.add(pipe([[xc, 0, zc], [xc, 1.05, zc]], 0.022));
   g.add(box(xc - 0.05, xc + 0.05, 0, 0.012, zc - 0.05, zc + 0.05, S.steel, 0.004));
   g.add(box(f.x0 + 0.02, f.x1, 0.98, 1.36, f.z0, f.z1, S.plastic, 0.018));
-  g.add(faceAisle(touchPad(w * 0.86), f.x0 + 0.018, 1.07, zc));
+  g.add(faceAisle(touchPad(w * 0.86), f.x0 + 0.018, FARE.padY, zc));
   g.add(faceAisle(sign(w * 0.86, 0.115, (c, W, H) => {
     c.fillStyle = '#0b1420';
     c.fillRect(0, 0, W, H);

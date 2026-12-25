@@ -92,3 +92,6 @@ export function groundHeight(x: number): number {
   const t = Math.min(1, Math.max(0, -x / 0.35));
   return -BUS.floorAboveGround * t;
 }
+
+/** ICカードをかざす所 */
+export const padOf = (f: { x0: number; z0: number; z1: number }) => ({ x: f.x0 + 0.018, y: FARE.padY, z: (f.z0 + f.z1) / 2 });

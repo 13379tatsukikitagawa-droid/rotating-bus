@@ -3,7 +3,7 @@
 import { SOUND, STOPS } from '../config';
 import type { Drive, DriveState } from './drive';
 
-export type Cue = 'doorOpen' | 'doorClose' | 'press' | 'chime' | 'stop' | 'tut' | 'grumble' | 'swing' | 'bonk';
+export type Cue = 'doorOpen' | 'doorClose' | 'press' | 'chime' | 'stop' | 'tut' | 'grumble' | 'bonk' | 'hit' | 'thud' | 'sorry' | 'tap';
 /** 音と放送を決めるのに必要な、バスのようす。どちらのバスでも使う */
 export interface Ride {
   drive: Drive;

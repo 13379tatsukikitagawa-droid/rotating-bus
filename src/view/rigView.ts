@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { PEOPLE } from '../config';
 import type { Person } from '../sim/people';
+import type { Gesture } from './gesture';
 import { ANKLE, ARM, BONE, HIP, KNEE, buildPerson, elbow, shoulderAt, type Arm, type Look } from './personView';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -32,6 +33,10 @@ export interface Extra {
   watch?: THREE.Vector3 | null;
   /** 右のこぶしをふり上げる場所（車内の位置） */
   fist?: THREE.Vector3 | null;
+  /** 大きな動き（びっくり、よろける、どなる など） */
+  gesture?: Gesture | null;
+  /** バスがゆれたときの、体のかたむき（車内の向き） */
+  sway?: { x: number; z: number };
 }
 
 export class Rig {
@@ -52,6 +57,8 @@ export class Rig {
   private turn: number;
   private k: number;
   private stride = 0;
+  private leanNow = 0;
+  private tiltNow = 0;
 
   constructor(private look: Look, material: THREE.Material) {
     const k = (this.k = look.height / 1.7);
@@ -99,7 +106,8 @@ export class Rig {
   update(p: Pose, dt: number, floor: number, extra: Extra) {
     const { look, k, bones, mesh } = this;
     const sit = p.sit;
-    mesh.position.set(p.x, floor, p.z);
+    const g = extra.gesture;
+    mesh.position.set(p.x, floor + (g?.hop ?? 0), p.z);
     mesh.rotation.y = p.yaw;
     mesh.updateMatrixWorld();
     const local = (v: THREE.Vector3) => mesh.worldToLocal(v.clone());
@@ -138,10 +146,15 @@ export class Rig {
     if (sit > 0) hipY = mix(hipY - 0.02, 0.515, sit);
 
     // ---------- 胴と頭 ----------
-    const lean = Math.sin(Math.PI * sit) * 0.42 + (p.reach + this.bend(p)) * 0.12;
+    // 急に大きく変わらないように、少しおくれてついて行く
+    const quick = Math.min(1, dt * 14);
+    const sway = extra.sway ?? { x: 0, z: 0 };
+    this.leanNow = mix(this.leanNow, (g?.lean ?? 0) + sway.x * sin + sway.z * cos, quick);
+    this.tiltNow = mix(this.tiltNow, (g?.tilt ?? 0) - (sway.x * cos - sway.z * sin), quick);
+    const lean = Math.sin(Math.PI * sit) * 0.42 + (p.reach + this.bend(p)) * 0.12 + this.leanNow;
     const body = bones[BONE.body];
     body.position.set(0, hipY, 0);
-    body.rotation.set(lean, 0, 0);
+    body.rotation.set(lean, 0, this.tiltNow);
     const onBody = (x: number, y: number, z: number) => new THREE.Vector3(x, y - HIP, z).multiplyScalar(k).applyEuler(body.rotation).add(body.position);
     const head = bones[BONE.head];
     head.position.copy(onBody(0, HIP + 0.585, 0.004));
@@ -154,7 +167,7 @@ export class Rig {
       turn = THREE.MathUtils.clamp(Math.atan2(w.x, w.z), -1.25, 1.25);
     }
     this.turn = mix(this.turn, turn, ease);
-    head.rotation.set(this.nod + lean * 0.3, this.turn, 0, 'YXZ');
+    head.rotation.set(this.nod + lean * 0.3 + (g?.nod ?? 0), this.turn + (g?.shake ?? 0), this.tiltNow * 0.5, 'YXZ');
 
     // ---------- 足の骨 ----------
     [1, -1].forEach((s, i) => {
@@ -187,11 +200,18 @@ export class Rig {
       if (s < 0 && p.reach > 0 && extra.reader) target.lerp(local(extra.reader), p.reach);
       const b = this.bend(p);
       if (s > 0 && b > 0 && extra.bagAt) target.lerp(local(extra.bagAt), b);
+      const wave = g?.hands[i];
+      if (wave) {
+        target = wave.clone().multiplyScalar(k);
+        target.z += lean * 0.45 * k;
+        target.x -= this.tiltNow * 0.45 * k;
+        hint = new THREE.Vector3(s * 0.7, -0.6, -0.4);
+      }
       if (s < 0 && extra.fist) {
         target = local(extra.fist);
         hint = new THREE.Vector3(-0.8, -0.5, -0.5);
       }
-      this.hands[i].lerp(target, Math.min(1, dt * 9));
+      this.hands[i].lerp(target, Math.min(1, dt * (wave || extra.fist ? 15 : 9)));
       const hand = this.hands[i].clone();
       const e = elbow(shoulder, hand, hint, ARM[0] * k, ARM[1] * k);
       aim(bones[BONE.upper[i]], shoulder, e);

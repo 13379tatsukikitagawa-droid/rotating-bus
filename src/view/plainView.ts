@@ -1,11 +1,12 @@
 // ふつうのバスの席と、乗客。怒った顔、こぶしも、ここで作る。
 import * as THREE from 'three';
-import { BUS, CROWD, PLAIN, SOFA } from '../config';
-import type { Plain } from '../sim/plain';
+import { BUS, CROWD, MOB, PLAIN, SOFA } from '../config';
+import { Plain } from '../sim/plain';
 import { benches, mySeat, plainSeats, plainStanding } from '../sim/plainLayout';
 import { makeRandom } from '../sim/random';
 import { STRAP_DROP, buildDriver, buildMe, buildStrap, clothMaterial, elderKind, lookMaker } from './lookView';
-import { S, surface } from './materials';
+import { gestureOf } from './gesture';
+import { S } from './materials';
 import { box, mergeStatic, pipe } from './parts';
 import { HIP, buildHead, buildPerson, seatedNeck, type Look } from './personView';
 import { Rig, type Pose } from './rigView';
@@ -72,14 +73,18 @@ const angerMap = () => {
   return t;
 };
 
-/** つり上がったまゆ毛と、怒りのマーク */
+/** つり上がったまゆ毛、大きく開いた口、怒りのマーク */
 class Mood {
   private brows: THREE.Mesh;
   private mark: THREE.Sprite;
+  private mouth: THREE.Mesh | null = null;
+  private open = 0;
+  private static mouthGeo = new THREE.SphereGeometry(1, 14, 10);
+  private static mouthMat = new THREE.MeshStandardMaterial({ color: 0x5a1518, roughness: 0.6 });
   private static browGeo: THREE.BufferGeometry;
   private static browMat = new THREE.MeshStandardMaterial({ color: 0x1b1512, roughness: 0.9 });
   private static markMat: THREE.SpriteMaterial;
-  constructor(parent: THREE.Object3D, private k: number) {
+  constructor(parent: THREE.Object3D, private k: number, mask = true) {
     Mood.browGeo ??= (() => {
       const g = new THREE.Group();
       for (const s of [-1, 1]) {
@@ -96,11 +101,22 @@ class Mood {
     this.mark = new THREE.Sprite(Mood.markMat);
     this.mark.renderOrder = 3; // ガラスよりあとに描く
     parent.add(this.brows, this.mark);
+    if (mask) return; // マスクの人は、口が見えない
+    this.mouth = new THREE.Mesh(Mood.mouthGeo, Mood.mouthMat);
+    this.mouth.position.set(0, 0.07 * k, 0.082 * k);
+    this.mouth.rotation.x = 0.22;
+    parent.add(this.mouth);
   }
-  set(anger: number, time: number) {
+  /** mouth = 口の開きぐあい（0〜1） */
+  set(anger: number, time: number, mouth = 0) {
+    this.open += (mouth * (0.72 + 0.28 * Math.sin(time * 19)) - this.open) * 0.35;
+    if (this.mouth) {
+      this.mouth.visible = this.open > 0.04;
+      this.mouth.scale.set(0.015 + 0.007 * this.open, Math.max(0.002, 0.021 * this.open), 0.007).multiplyScalar(this.k);
+    }
     this.brows.visible = anger > 0.22;
     this.mark.visible = anger > 0.5;
-    const size = (0.09 + anger * 0.05) * (1 + Math.sin(time * 9) * 0.1);
+    const size = (0.08 + anger * 0.075) * (1 + Math.sin(time * 9) * 0.1);
     this.mark.scale.setScalar(size);
     this.mark.position.set(0.085 * this.k, 0.25 * this.k, 0.06);
   }
@@ -144,7 +160,7 @@ export function buildPlainCrowd(): PlainCrowdView {
     head.rotation.order = 'YXZ';
     head.castShadow = true;
     bodies.add(head);
-    heads.push({ mesh: head, nod: look.nod, turn: Math.PI + look.turn, mood: new Mood(head, look.height / 1.7) });
+    heads.push({ mesh: head, nod: look.nod, turn: Math.PI + look.turn, mood: new Mood(head, look.height / 1.7, look.mask) });
   });
   people.add(bodies);
 
@@ -171,84 +187,116 @@ export function buildPlainCrowd(): PlainCrowdView {
     }
     const rig = new Rig(look, cloth);
     people.add(rig.mesh);
-    return { rig, grip, look, mood: new Mood(rig.headBone, look.height / 1.7) };
+    return { rig, grip, look, mood: new Mood(rig.headBone, look.height / 1.7, look.mask) };
   });
 
-  // ---------- まんがの、のびるうでと大きなこぶし ----------
-  const skin = surface(0xe8bd9a, 0.6);
-  const fist = new THREE.Group();
-  const part = (x: number, y: number, z: number, rx: number, ry: number, rz: number, turn = 0) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), skin.material);
-    m.scale.set(rx, ry, rz);
-    m.position.set(x, y, z);
-    m.rotation.z = turn;
-    fist.add(m);
-  };
-  part(0, 0, -0.012, 0.05, 0.043, 0.046); // 手のこう
-  for (let i = 0; i < 4; i++) {
-    const x = -0.034 + i * 0.0225;
-    part(x, 0.018, 0.026, 0.0138, 0.021, 0.023); // 曲げた指
-    part(x, -0.012, 0.022, 0.0132, 0.019, 0.021);
-  }
-  part(-0.012, -0.027, 0.036, 0.034, 0.0135, 0.0155, -0.22); // 親指
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 0.9 }));
-  sleeve.castShadow = false;
-  const punch = new THREE.Group().add(fist, sleeve);
-  punch.visible = false;
-  people.add(punch);
+  // ---------- まんがの、のびるうでと大きなこぶし（囲む人の数だけ） ----------
+  const ball = new THREE.SphereGeometry(1, 18, 14);
+  const arms = Array.from({ length: MOB.people }, () => {
+    const skin = new THREE.MeshStandardMaterial({ roughness: 0.6 });
+    const cloth = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+    const fist = new THREE.Group();
+    const part = (x: number, y: number, z: number, rx: number, ry: number, rz: number, turn = 0) => {
+      const m = new THREE.Mesh(ball, skin);
+      m.scale.set(rx, ry, rz);
+      m.position.set(x, y, z);
+      m.rotation.z = turn;
+      fist.add(m);
+    };
+    part(0, 0, -0.012, 0.05, 0.043, 0.046); // 手のこう
+    for (let i = 0; i < 4; i++) {
+      const x = -0.034 + i * 0.0225;
+      part(x, 0.018, 0.026, 0.0138, 0.021, 0.023); // 曲げた指
+      part(x, -0.012, 0.022, 0.0132, 0.019, 0.021);
+    }
+    part(-0.012, -0.027, 0.036, 0.034, 0.0135, 0.0155, -0.22); // 親指
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1, 14).rotateX(Math.PI / 2), cloth);
+    const arm = new THREE.Group().add(fist, sleeve);
+    arm.visible = false;
+    people.add(arm);
+    return { arm, fist, sleeve, skin, cloth };
+  });
   const up = new THREE.Vector3();
   const goal = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const upAxis = new THREE.Vector3(0, 1, 0);
 
-  const placePunch = (game: Plain, eye: THREE.Vector3, front: THREE.Vector3) => {
-    const t = game.punchTime;
-    const on = game.phase === 'punch' && t < PLAIN.windUp + 0.7;
-    punch.visible = on;
-    if (!on) return;
-    const { rig, look } = riders[game.puncher!.id];
-    const from = rig.rightHand;
-    // 0 = ふり上げている、1 = 顔の前。すばやくのびて、ゆっくりもどる
-    const out = t < PLAIN.windUp ? Math.max(0, (t - PLAIN.windUp + 0.13) / 0.13) : Math.min(1, Math.max(0, (PLAIN.windUp + 0.7 - t) / 0.4));
-    const swell = Math.min(1, t / PLAIN.windUp);
-    goal.copy(from).lerp(front, out);
-    fist.position.copy(goal);
-    fist.lookAt(eye);
-    fist.scale.setScalar(1.15 + swell * 0.6 + out * 0.45 + (t < PLAIN.windUp - 0.13 ? Math.sin(t * 45) * 0.05 : 0));
-    const arm = from.distanceTo(goal);
-    sleeve.visible = arm > 0.02;
-    sleeve.position.copy(from).lerp(goal, 0.5);
-    sleeve.lookAt(goal);
-    sleeve.scale.set(1, 1, Math.max(0.01, arm));
-    (sleeve.material as THREE.MeshStandardMaterial).color.setHex(look.topColor);
-    skin.material.color.setHex(look.skin);
+  /** こぶしが、どこまでのびているか。順番に、代わる代わるのびてくる */
+  const reachOf = (n: number, t: number) => {
+    let out = 0;
+    for (let i = n; i < MOB.blows; i += MOB.people) {
+      const d = t - Plain.blowAt(i);
+      out = Math.max(out, d < 0 ? 1 + d / 0.12 : 1 - d / 0.3);
+    }
+    return Math.max(0, out);
+  };
+  const placeArms = (game: Plain, eye: THREE.Vector3, front: THREE.Vector3) => {
+    const t = game.mobTime;
+    const on = game.phase === 'mob' && t > MOB.calm;
+    side.copy(front).sub(eye).cross(upAxis).normalize();
+    arms.forEach(({ arm, fist, sleeve, skin, cloth }, n) => {
+      arm.visible = on;
+      if (!on) return;
+      const { rig, look } = riders[game.mob[n].id];
+      const from = rig.rightHand;
+      const out = reachOf(n, t);
+      const grow = Math.min(1, (t - MOB.calm) / MOB.windUp);
+      // 1発ごとに、当たる所を左右上下に変える
+      goal.copy(front).addScaledVector(side, Math.sin(n * 2.4 + 0.6) * 0.1);
+      goal.y += Math.cos(n * 3.1) * 0.05;
+      goal.lerpVectors(from, goal, out);
+      fist.position.copy(goal);
+      fist.lookAt(eye);
+      fist.scale.setScalar(1.15 + grow * 0.6 + out * 0.35 + (out ? 0 : Math.sin(t * 45 + n) * 0.05));
+      const long = from.distanceTo(goal);
+      sleeve.visible = long > 0.02;
+      sleeve.position.copy(from).lerp(goal, 0.5);
+      sleeve.lookAt(goal);
+      sleeve.scale.set(1, 1, Math.max(0.01, long));
+      cloth.color.setHex(look.topColor);
+      skin.color.setHex(look.skin);
+    });
   };
 
+  let speedWas = 0;
+  const sway = { x: 0, z: 0 };
   let time = 0;
   const near = (x: number, z: number, g: Plain) => Math.hypot(x - g.pos.x, z - g.pos.z);
   const update: PlainCrowdView['update'] = (game, eye, front, dt) => {
     time += dt;
-    let busy = game.phase === 'punch';
-    const ease = Math.min(1, dt * 4);
-    const noticed = game.sorry > 0 && !game.outside;
+    let busy = game.phase === 'mob';
+    const ease = Math.min(1, dt * 5);
+    const noticed = (game.sorry > 0 || game.beaten) && !(game.outside && game.phase === 'walk');
+    // バスがブレーキをかけると、みんな前へかたむく。走っている間は、小さくゆれる
+    const push = THREE.MathUtils.clamp((game.drive.speed - speedWas) / Math.max(dt, 1e-3), -2, 2);
+    speedWas = game.drive.speed;
+    const rough = Math.min(1, game.drive.speed / 4);
+    sway.z += ((game.outside ? 0 : push * 0.1) + Math.sin(time * 1.9) * 0.012 * rough - sway.z) * Math.min(1, dt * 3);
+    sway.x = Math.sin(time * 1.35) * 0.03 * rough;
     for (const h of heads) {
       const m = h.mesh;
       const watch = noticed && near(m.position.x, m.position.z, game) < 3.2;
       const to = watch ? Math.PI + THREE.MathUtils.clamp(angle(Math.atan2(eye.x - m.position.x, eye.z - m.position.z) - Math.PI), -1.35, 1.35) : h.turn;
-      m.rotation.y += (to - m.rotation.y) * ease;
+      // いらいらしてくると、首を小さくふる
+      const no = watch && game.anger > 0.45 ? Math.sin(time * 6 + m.position.z * 5) * 0.12 : 0;
+      m.rotation.y += (to + no - m.rotation.y) * ease;
       m.rotation.x += ((watch ? 0 : h.nod) - m.rotation.x) * ease;
-      h.mood.set(watch ? game.anger * 0.85 : 0, time);
+      h.mood.set(watch ? game.anger * 0.85 : 0, time, watch && (game.phase === 'mob' || Math.sin(time * 0.9 + m.position.z * 7) > 0.75) ? game.anger * 0.7 : 0);
     }
     game.riders.forEach((r, i) => {
       const { rig, grip, mood } = riders[i];
       const moving = Math.hypot(r.vx, r.vz) > 0.03;
       if (moving) busy = true;
-      const watch = (r.aside || r.anger > 0.12 || r === game.puncher) && !game.outside;
+      const watch = (r.aside || r.anger > 0.12 || game.phase === 'mob' || game.phase === 'thrown' || game.phase === 'floor') && !(game.outside && game.phase === 'walk');
+      if (r.react) busy = true;
       const pose: Pose = { x: r.x, z: r.z, yaw: r.yaw, vx: r.vx, vz: r.vz, sit: 0, state: 'stand', reach: 0, t: 0, bothered: watch ? 1 : 0 };
-      const raise = r === game.puncher && game.phase === 'punch' && game.punchTime < PLAIN.windUp + 0.7;
-      if (raise) up.set(-0.27, 1.66, -0.04).applyAxisAngle(new THREE.Vector3(0, 1, 0), r.yaw).add(new THREE.Vector3(r.x, 0, r.z));
-      rig.update(pose, dt, 0, { grip: r.aside ? null : grip, reader: null, bagAt: null, carrying: false, seatHip: null, watch: watch ? eye : null, fist: raise ? up : null });
-      mood.set(r.anger, time);
+      const raise = game.phase === 'mob' && !!r.mob && game.mobTime > MOB.calm;
+      if (raise) up.set(-0.27, 1.66, -0.04).applyAxisAngle(upAxis, r.yaw).add(new THREE.Vector3(r.x, 0, r.z));
+      rig.update(pose, dt, 0, { grip: r.aside || r.mob ? null : grip, reader: null, bagAt: null, carrying: false, seatHip: null, watch: watch ? eye : null, fist: raise ? up : null, gesture: raise ? null : gestureOf(r, near(r.x, r.z, game)), sway });
+      const loud = r.react?.kind === 'shout' || raise ? 1 : r.react?.kind === 'startle' || r.react?.kind === 'stagger' ? 0.7 : 0.35;
+      mood.set(r.anger, time, r.say && !r.say.startsWith('（') && !r.say.startsWith('…') ? loud : raise ? 0.9 : 0);
     });
-    placePunch(game, eye, front);
+    placeArms(game, eye, front);
     return busy;
   };
   const headTop = (id: number, out: THREE.Vector3) => riders[id].rig.headBone.getWorldPosition(out).add(new THREE.Vector3(0, 0.3, 0));

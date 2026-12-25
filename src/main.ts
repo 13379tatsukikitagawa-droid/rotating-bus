@@ -7,7 +7,7 @@ import type { Lamp } from './sim/game';
 import { groundHeight, placeOf } from './sim/layout';
 import { plainStage } from './stage/plainStage';
 import { ringStage } from './stage/ringStage';
-import type { Shared, Stage } from './stage/stage';
+import { yawTo, type Shared, type Stage } from './stage/stage';
 import { S, makeReflections } from './view/materials';
 import { buildOutside, makeSky } from './view/outsideView';
 import { lite, quality } from './view/quality';
@@ -80,7 +80,7 @@ const speaker = new Speaker();
 const touch = matchMedia('(pointer: coarse)');
 const look = { yaw: 0, pitch: 0 };
 const made: { plain?: ReturnType<typeof plainStage>; ring?: ReturnType<typeof ringStage> } = {};
-const shared: Shared = { look, eye, touch, looked: () => input.looked, change: () => void change() };
+const shared: Shared = { look, eye, touch, looked: () => input.looked, face: (yaw) => input.face(yaw), change: () => void change() };
 let stage: Stage;
 /** バスを選ぶ。形は、初めて乗るときに作る */
 function choose(name: Stage['name']) {
@@ -93,6 +93,7 @@ function choose(name: Stage['name']) {
   scene.add(stage.group);
   stage.game.reset();
   cues.reset();
+  input.calm();
   document.body.dataset.bus = name;
   $('btn-bus').firstChild!.textContent = name === 'ring' ? 'ふつうのバス' : '回転バス';
   renderer.shadowMap.needsUpdate = true;
@@ -118,12 +119,19 @@ const commands: Record<string, () => void> = {
   KeyN: () => setSound(!speaker.on),
   KeyB: () => void change(),
   KeyR: () => {
+    input.calm();
     stage.game.reset();
     cues.reset();
   },
   KeyE: act,
+  KeyV: () => setReversed(!input.reversed),
 };
-const input = new Input(canvas, $('stick'), look, { commands, canLook: () => !topView, act });
+const input: Input = new Input(canvas, { zone: $('zone'), stick: $('stick'), button: $('hint') }, look, {
+  commands,
+  canLook: () => !topView && stage.canLook,
+  canWalk: () => !topView && stage.canWalk,
+  act,
+});
 
 function act() {
   if (!topView) stage.act();
@@ -132,6 +140,16 @@ function setTop(on: boolean) {
   topView = on;
   if (on) document.exitPointerLock?.();
   $('btn-top').setAttribute('aria-pressed', String(on));
+}
+/** なぞったほうを見るか、景色をつかんで動かすか。次に開いたときのために、覚えておく */
+function setReversed(on: boolean) {
+  input.reversed = on;
+  setText('look-text', on ? '見回す向き：逆' : '見回す向き：ふつう');
+  try {
+    localStorage.setItem('look-reversed', on ? '1' : '');
+  } catch {
+    // 記録できないブラウザでも、そのまま遊べる
+  }
 }
 function setMeasure(on: boolean) {
   showMeasure = on;
@@ -147,7 +165,7 @@ function setPeople(on: boolean) {
   $('btn-people').setAttribute('aria-pressed', String(on));
   renderer.shadowMap.needsUpdate = true;
 }
-for (const [id, code] of [['btn-top', 'KeyT'], ['btn-measure', 'KeyM'], ['btn-people', 'KeyP'], ['btn-sound', 'KeyN'], ['btn-reset', 'KeyR'], ['btn-bus', 'KeyB'], ['hint', 'KeyE']]) {
+for (const [id, code] of [['btn-top', 'KeyT'], ['btn-measure', 'KeyM'], ['btn-people', 'KeyP'], ['btn-sound', 'KeyN'], ['btn-reset', 'KeyR'], ['btn-bus', 'KeyB'], ['btn-look', 'KeyV'], ['hint', 'KeyE']]) {
   $(id).addEventListener('click', (e) => {
     commands[code]();
     (e.currentTarget as HTMLElement).blur(); // 続けてキーボードで歩けるように
@@ -158,6 +176,11 @@ setTop(false);
 setMeasure(false);
 setPeople(true);
 setSound(true);
+try {
+  setReversed(localStorage.getItem('look-reversed') === '1');
+} catch {
+  setReversed(false);
+}
 
 function resize() {
   // iPhoneはアドレスの欄が出たり消えたりするので、実際に見えている大きさを使う
@@ -257,7 +280,9 @@ renderer.setAnimationLoop((now) => {
   }
 
   const { game, bus } = stage;
-  if (stage.canLook) input.update(dt);
+  const next = stage.guide();
+  input.guide = next && yawTo(stage.game.pos, next);
+  input.update(dt);
   document.body.classList.toggle('still', !stage.canWalk || topView);
   game.update(dt, topView && stage.canWalk ? { x: 0, z: 0 } : input.move());
   const pos = game.pos;
@@ -270,7 +295,8 @@ renderer.setAnimationLoop((now) => {
   outside.update(game.drive, topView ? BUS.zEnd / 2 : pos.z);
 
   eye.position.set(pos.x, groundHeight(pos.x) + game.eye, pos.z);
-  eye.rotation.set(look.pitch, look.yaw, 0);
+  const jolt = stage.jolt?.() ?? { pitch: 0, yaw: 0, roll: 0 };
+  eye.rotation.set(look.pitch + jolt.pitch, look.yaw + jolt.yaw, jolt.roll);
   eye.updateMatrixWorld();
   if (stage.frame(dt, topView) && tick % shadowEvery === 0) renderer.shadowMap.needsUpdate = true;
   me.position.set(pos.x, 2.5, pos.z);
