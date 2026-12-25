@@ -319,6 +319,19 @@ function head(b: Builder, look: Look, neckY: number, leanZ: number) {
   for (const g of b.parts.slice(before)) g.applyMatrix4(m);
 }
 
+/** 頭と首だけ。首のつけねが中心。すわっている人の顔を、こちらへ向けるために使う */
+export function buildHead(look: Look): THREE.BufferGeometry {
+  const b = new Builder();
+  b.tube([[0, -0.065, -0.008], [0, 0.035, 0]], [0.05, 0.047], look.skin, 4, 14, 0, true);
+  head(b, { ...look, nod: 0, turn: 0 }, 0, 0);
+  const geo = mergeGeometries(b.parts)!;
+  const k = look.height / 1.7;
+  geo.scale(k, k, k);
+  return geo;
+}
+/** すわっている人の、首のつけねの高さ */
+export const seatedNeck = (look: Look) => SOFA.height + 0.085 + (0.585 * look.height) / 1.7;
+
 /** 座った人のひざや足の位置。座席の寸法（輪の中心線からの距離）に合わせる。 */
 const sitR = RINGS[1].rail; // 腰の中心
 const sitKnee = 0.655 - sitR;

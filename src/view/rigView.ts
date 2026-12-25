@@ -14,6 +14,9 @@ function aim(bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) {
   bone.quaternion.setFromUnitVectors(DOWN, to.clone().sub(from).normalize());
 }
 
+/** 人形を動かすのに必要な値 */
+export type Pose = Pick<Person, 'x' | 'z' | 'yaw' | 'vx' | 'vz' | 'sit' | 'state' | 'reach' | 't' | 'bothered'>;
+
 export interface Extra {
   /** つり革をにぎる場所（車内の位置） */
   grip: THREE.Vector3 | null;
@@ -25,12 +28,22 @@ export interface Extra {
   carrying: boolean;
   /** 席にすわっているときの、席の位置 */
   seatHip: { x: number; z: number; yaw: number; y: number } | null;
+  /** 顔を向ける相手（車内の位置） */
+  watch?: THREE.Vector3 | null;
+  /** 右のこぶしをふり上げる場所（車内の位置） */
+  fist?: THREE.Vector3 | null;
 }
 
 export class Rig {
   mesh: THREE.SkinnedMesh;
+  /** 頭の骨。怒った顔などをつける */
+  get headBone() {
+    return this.bones[BONE.head];
+  }
   /** 左手の位置（車内）。荷物を持たせるのに使う */
   hand = new THREE.Vector3();
+  /** 右手の位置（車内） */
+  rightHand = new THREE.Vector3();
   private bones: THREE.Bone[];
   private phase = Math.random() * 6;
   private hands: [THREE.Vector3, THREE.Vector3];
@@ -83,7 +96,7 @@ export class Rig {
   }
 
   /** 1コマぶん動かす。floor は足元の高さ */
-  update(p: Person, dt: number, floor: number, extra: Extra) {
+  update(p: Pose, dt: number, floor: number, extra: Extra) {
     const { look, k, bones, mesh } = this;
     const sit = p.sit;
     mesh.position.set(p.x, floor, p.z);
@@ -135,7 +148,12 @@ export class Rig {
     const alert = p.state !== 'stand' || p.bothered > 0; // 人が通るときは顔を上げる
     const ease = Math.min(1, dt * 5);
     this.nod = mix(this.nod, alert ? 0.1 : look.nod, ease);
-    this.turn = mix(this.turn, alert ? 0 : look.turn, ease);
+    let turn = alert ? 0 : look.turn;
+    if (extra.watch) {
+      const w = local(extra.watch);
+      turn = THREE.MathUtils.clamp(Math.atan2(w.x, w.z), -1.25, 1.25);
+    }
+    this.turn = mix(this.turn, turn, ease);
     head.rotation.set(this.nod + lean * 0.3, this.turn, 0, 'YXZ');
 
     // ---------- 足の骨 ----------
@@ -169,18 +187,22 @@ export class Rig {
       if (s < 0 && p.reach > 0 && extra.reader) target.lerp(local(extra.reader), p.reach);
       const b = this.bend(p);
       if (s > 0 && b > 0 && extra.bagAt) target.lerp(local(extra.bagAt), b);
+      if (s < 0 && extra.fist) {
+        target = local(extra.fist);
+        hint = new THREE.Vector3(-0.8, -0.5, -0.5);
+      }
       this.hands[i].lerp(target, Math.min(1, dt * 9));
       const hand = this.hands[i].clone();
       const e = elbow(shoulder, hand, hint, ARM[0] * k, ARM[1] * k);
       aim(bones[BONE.upper[i]], shoulder, e);
       aim(bones[BONE.fore[i]], e, hand);
       bones[BONE.item[i]].position.copy(hand);
-      if (s > 0) this.hand.copy(hand).applyMatrix4(mesh.matrixWorld);
+      (s > 0 ? this.hand : this.rightHand).copy(hand).applyMatrix4(mesh.matrixWorld);
     });
   }
 
   /** 荷物へ手をのばす割合：取る・置くときに、のばしてもどす */
-  private bend(p: Person): number {
+  private bend(p: Pose): number {
     if (p.state !== 'take' && p.state !== 'put') return 0;
     return Math.sin(Math.PI * Math.min(1, p.t / PEOPLE.bagTime));
   }

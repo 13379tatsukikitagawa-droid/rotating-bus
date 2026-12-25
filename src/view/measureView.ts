@@ -1,6 +1,6 @@
 // 寸法の線と数字。数字は必ず config.ts から作る。
 import * as THREE from 'three';
-import { AISLE, BUS, COLORS, DOORS, DRIVER, RING, STANDING, WHEELCHAIR } from '../config';
+import { AISLE, BUS, COLORS, DOORS, DRIVER, PLAIN, RING, STANDING, WHEELCHAIR } from '../config';
 import { endWall, sideWall } from '../sim/layout';
 
 type V = [number, number, number];
@@ -46,17 +46,17 @@ function measure(group: THREE.Group, name: string, a: V, b: V, textHeight: numbe
 }
 
 /** 車内で見る寸法 */
-export function insideMeasures(): THREE.Group {
+export function insideMeasures(plain = false): THREE.Group {
   const g = new THREE.Group();
   const m = (n: string, a: V, b: V, at?: number, lift: V = [0, 0.07, 0]) =>
     measure(g, n, a, b, 0.085, at, lift, /^(立つ|車内)/.test(n)); // 明るい床や壁の前では黒い線
   const y = 0.03;
-  m('通路の幅', [AISLE.xStart, y, 7.15], [AISLE.xEnd, y, 7.15]);
-  m('通路の幅', [AISLE.xStart, y, 3.0], [AISLE.xEnd, y, 3.0]);
+  if (plain) for (const z of [7.3, 8.9]) m('通路の幅', [PLAIN.double, y, z], [BUS.width - PLAIN.double, y, z]);
+  else for (const z of [7.15, 3.0]) m('通路の幅', [AISLE.xStart, y, z], [AISLE.xEnd, y, z]);
   m('乗り口', [0.04, y, DOORS.board.zStart], [0.04, y, DOORS.board.zEnd], 0.5, [0.2, 0.07, 0]);
   m('降り口', [0.04, y, DOORS.exit.zStart], [0.04, y, DOORS.exit.zEnd], 0.5, [0.2, 0.07, 0]);
-  m('立つ場所の幅', [STANDING.xStart, y, 5.3], [STANDING.xEnd, y, 5.3]);
-  m('立つ場所の奥ゆき', [1.2, y, STANDING.zStart], [1.2, y, STANDING.zEnd], 0.6);
+  if (!plain) m('立つ場所の幅', [STANDING.xStart, y, 5.3], [STANDING.xEnd, y, 5.3]);
+  if (!plain) m('立つ場所の奥ゆき', [1.2, y, STANDING.zStart], [1.2, y, STANDING.zEnd], 0.6);
   m('車内の高さ', [0.86, 0, STANDING.zStart + 0.06], [0.86, BUS.height, STANDING.zStart + 0.06], 0.62, [0.3, 0, 0]);
   m('車内の幅', [0, 2.05, STANDING.zStart + 0.06], [BUS.width, 2.05, STANDING.zStart + 0.06], 0.6, [0, 0.07, 0]);
   m('段差', [-0.4, -BUS.floorAboveGround, DOORS.exit.zEnd], [-0.4, 0, DOORS.exit.zEnd], 0.5, [0, 0.2, 0]);
@@ -64,7 +64,7 @@ export function insideMeasures(): THREE.Group {
 }
 
 /** 上から見るときの寸法 */
-export function topMeasures(): THREE.Group {
+export function topMeasures(plain = false): THREE.Group {
   const g = new THREE.Group();
   const y = 2.6;
   const m = (n: string, a: V, b: V, lift: V = [0, 0, 0], at?: number) => measure(g, n, a, b, 0.2, at, lift, n === '車いす');
@@ -72,14 +72,17 @@ export function topMeasures(): THREE.Group {
   const right = BUS.width + sideWall;
   m('全長', [right + 0.75, y, -endWall], [right + 0.75, y, BUS.zEnd + endWall]);
   m('運転席', [right + 0.3, y, 0], [right + 0.3, y, DRIVER.zEnd]);
-  m('前の座席', [right + 0.3, y, RING.frontZ], [right + 0.3, y, RING.frontZ + RING.length]);
-  m('立つ場所', [right + 0.3, y, STANDING.zStart], [right + 0.3, y, STANDING.zEnd]);
-  m('後ろの座席', [right + 0.3, y, RING.rearZ], [right + 0.3, y, RING.rearZ + RING.length]);
+  if (!plain) {
+    m('前の座席', [right + 0.3, y, RING.frontZ], [right + 0.3, y, RING.frontZ + RING.length]);
+    m('立つ場所', [right + 0.3, y, STANDING.zStart], [right + 0.3, y, STANDING.zEnd]);
+    m('後ろの座席', [right + 0.3, y, RING.rearZ], [right + 0.3, y, RING.rearZ + RING.length]);
+  }
   m('乗り口', [left - 0.25, y, DOORS.board.zStart], [left - 0.25, y, DOORS.board.zEnd], [-0.22, 0, -0.3]);
   m('降り口', [left - 0.25, y, DOORS.exit.zStart], [left - 0.25, y, DOORS.exit.zEnd], [-0.22, 0, 0.3]);
-  m('通路', [AISLE.xStart, y, 3.4], [AISLE.xEnd, y, 3.4]);
-  m('通路', [AISLE.xStart, y, 8.6], [AISLE.xEnd, y, 8.6]);
+  if (plain) m('通路', [PLAIN.double, y, 8.6], [BUS.width - PLAIN.double, y, 8.6]);
+  else for (const z of [3.4, 8.6]) m('通路', [AISLE.xStart, y, z], [AISLE.xEnd, y, z]);
   m('外の幅', [left, y, BUS.zEnd + endWall + 0.3], [right, y, BUS.zEnd + endWall + 0.3]);
+  if (plain) return g;
   const wz = (STANDING.zStart + STANDING.zEnd) / 2;
   const wx = BUS.width - WHEELCHAIR.width / 2;
   m('車いす', [wx, y, wz - WHEELCHAIR.length / 2], [wx, y, wz + WHEELCHAIR.length / 2], [-0.15, 0, 0]);

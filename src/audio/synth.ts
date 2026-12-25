@@ -168,6 +168,14 @@ export class Synth {
       // 放送の前の、やわらかい音
       this.bell(523, 0, SOUND.chime, 0.7);
       this.bell(659, 0.22, SOUND.chime, 0.9);
+    } else if (cue === 'tut') this.hiss(0, 0.07, 3400, SOUND.tut);
+    else if (cue === 'grumble') this.grumble();
+    else if (cue === 'swing') this.slide(260, 900, 0, 0.18, SOUND.bonk * 0.3);
+    else if (cue === 'bonk') {
+      // まんがの「ポカッ」：木をたたくような音と、星が回る音
+      this.slide(760, 210, 0, 0.2, SOUND.bonk);
+      this.slide(1500, 420, 0, 0.09, SOUND.bonk * 0.5);
+      [1319, 1568, 1976, 1568, 1976].forEach((f, i) => this.bell(f, 0.32 + i * 0.13, SOUND.bonk * 0.16, 0.25));
     } else if (cue === 'stop') this.hiss(0, 0.5, 1500, SOUND.door * 0.35);
     else {
       // ドア：空気の「プシュー」→ すべる音 → 「トン」
@@ -211,6 +219,15 @@ export class Synth {
     s.connect(this.filter('bandpass', freq, 0.7, g));
     s.start(t, 0.4);
     s.stop(t + length);
+  }
+  /** 高さがすべるように変わる音 */
+  private slide(from: number, to: number, start: number, length: number, level: number) {
+    const o = this.tone(from, start, length, this.envelope(start, 0.004, length, level, this.speaker));
+    o.frequency.exponentialRampToValueAtTime(to, this.ctx.currentTime + start + length * 0.8);
+  }
+  /** 怒りがこみ上げる「ゴゴゴ」 */
+  private grumble() {
+    for (let i = 0; i < 9; i++) this.slide(118 + i * 7, 78 + i * 5, i * 0.12, 0.15, SOUND.bonk * (0.25 + i * 0.05));
   }
   private thud(start: number, level: number) {
     const o = this.tone(190, start, 0.25, this.envelope(start, 0.004, 0.25, level, this.door));

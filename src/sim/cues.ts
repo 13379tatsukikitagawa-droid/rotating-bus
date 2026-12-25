@@ -1,10 +1,20 @@
 // いつ、どの音を鳴らし、何を放送するかを決める。音そのものは作らない（画面なしでテストできる）。
 // 放送はかならず字幕になる。音が聞こえなくても、同じ内容がわかる。
 import { SOUND, STOPS } from '../config';
-import type { DriveState } from './drive';
-import type { Game } from './game';
+import type { Drive, DriveState } from './drive';
 
-export type Cue = 'doorOpen' | 'doorClose' | 'press' | 'chime' | 'stop';
+export type Cue = 'doorOpen' | 'doorClose' | 'press' | 'chime' | 'stop' | 'tut' | 'grumble' | 'swing' | 'bonk';
+/** 音と放送を決めるのに必要な、バスのようす。どちらのバスでも使う */
+export interface Ride {
+  drive: Drive;
+  rings: { offset: number }[];
+  pressed: boolean;
+  outside: boolean;
+  /** 着くこの秒数前に「次は」を言う。なければ、発車してすぐ */
+  nextLeft?: number;
+  /** そのバスだけの音。鳴らしたら空にする */
+  extra?: Cue[];
+}
 export interface Notice {
   text: string;
   chime: boolean;
@@ -43,9 +53,9 @@ export class Cues {
   }
 
   /** speaking = 声がまだ読んでいる途中 */
-  update(dt: number, game: Game, speaking = false) {
+  update(dt: number, game: Ride, speaking = false) {
     const { drive } = game;
-    this.sounds = [];
+    this.sounds = game.extra?.splice(0) ?? [];
     this.started = null;
     this.turning = game.rings.map((r, i) => Math.min(1, Math.abs(r.offset - (this.offsets[i] ?? r.offset)) / dt / SOUND.fullTurn));
     this.offsets = game.rings.map((r) => r.offset);
@@ -66,7 +76,7 @@ export class Cues {
     if (drive.state === 'moving') {
       const crossed = (at: number) => this.left > at && drive.timeLeft <= at;
       if (this.left === Infinity) this.left = drive.timeLeft + dt;
-      if (crossed(drive.legTime - SOUND.nextAfter)) this.say(`次は、${name}`, true);
+      if (crossed(game.nextLeft ?? drive.legTime - SOUND.nextAfter)) this.say(`次は、${name}`, true);
       if (crossed(SOUND.soonBefore)) this.say(`まもなく、${name}`, true);
       this.left = drive.timeLeft;
     }

@@ -1,6 +1,6 @@
 // バスの車体と車内。寸法は config.ts と layout.ts から受け取る。
 import * as THREE from 'three';
-import { AISLE, BUS, DOORS, DRIVER, FARE, PARTITION, SOFA, STANDING, STOPS, WHEELCHAIR } from '../config';
+import { AISLE, BUS, DOORS, DRIVER, FARE, PARTITION, PLAIN, SOFA, STANDING, STOPS, WHEELCHAIR } from '../config';
 import { endWall, leftWallParts, partitions, sideWall } from '../sim/layout';
 import { buildFare } from './fareView';
 import { FONT, S, fitText, sign, type Surface } from './materials';
@@ -86,33 +86,36 @@ export interface BusView {
   setNext(stop: number): void;
 }
 
-export function buildBus(): BusView {
+/** plain = ふつうのバス。車体、ドア、運転席は同じで、車内の床の印と仕切りがちがう */
+export function buildBus(plain = false): BusView {
   const group = new THREE.Group();
   const roof = new THREE.Group();
   const add = (...m: THREE.Object3D[]) => group.add(...m);
   const top = (...m: THREE.Object3D[]) => roof.add(...m);
 
+  const wz = (STANDING.zStart + STANDING.zEnd) / 2;
   // ---------- 床 ----------
   add(box(0, W, -0.08, -0.002, 0, Z, S.floor, 0, false));
   const mark = (x0: number, x1: number, z0: number, z1: number, y: number, s: Surface) =>
     add(box(x0, x1, y - 0.002, y, z0, z1, s, 0, false));
-  mark(AISLE.xStart, AISLE.xEnd, AISLE.zStart, AISLE.zEnd, 0, S.aisle);
-  mark(STANDING.xStart, STANDING.xEnd, STANDING.zStart, STANDING.zEnd, 0, S.standing);
-  const wz = (STANDING.zStart + STANDING.zEnd) / 2;
-  mark(W - WHEELCHAIR.width, W, wz - WHEELCHAIR.length / 2, wz + WHEELCHAIR.length / 2, 0.0015, S.wheelchair);
-  mark(AISLE.xEnd - 0.03, AISLE.xEnd, AISLE.zStart, AISLE.zEnd, 0.002, S.line);
-  for (const z of [4.6, 8.7]) {
-    const t = sign(0.6, 0.2, (c, w, h) => {
-      c.fillStyle = '#3d3e42';
-      c.fillRect(0, 0, w, h);
-      c.fillStyle = '#efece2';
-      fitText(c, 'ここは通り道です', w / 2, h * 0.32, h * 0.3, w * 0.92);
-      fitText(c, '立ち止まらないでください', w / 2, h * 0.72, h * 0.21, w * 0.92);
-    });
-    t.rotation.x = -Math.PI / 2;
-    t.position.set(AISLE.xEnd / 2, 0.003, z);
-    t.receiveShadow = true;
-    add(t);
+  if (!plain) {
+    mark(AISLE.xStart, AISLE.xEnd, AISLE.zStart, AISLE.zEnd, 0, S.aisle);
+    mark(STANDING.xStart, STANDING.xEnd, STANDING.zStart, STANDING.zEnd, 0, S.standing);
+    mark(W - WHEELCHAIR.width, W, wz - WHEELCHAIR.length / 2, wz + WHEELCHAIR.length / 2, 0.0015, S.wheelchair);
+    mark(AISLE.xEnd - 0.03, AISLE.xEnd, AISLE.zStart, AISLE.zEnd, 0.002, S.line);
+    for (const z of [4.6, 8.7]) {
+      const t = sign(0.6, 0.2, (c, w, h) => {
+        c.fillStyle = '#3d3e42';
+        c.fillRect(0, 0, w, h);
+        c.fillStyle = '#efece2';
+        fitText(c, 'ここは通り道です', w / 2, h * 0.32, h * 0.3, w * 0.92);
+        fitText(c, '立ち止まらないでください', w / 2, h * 0.72, h * 0.21, w * 0.92);
+      });
+      t.rotation.x = -Math.PI / 2;
+      t.position.set(AISLE.xEnd / 2, 0.003, z);
+      t.receiveShadow = true;
+      add(t);
+    }
   }
 
   // ---------- 壁と窓 ----------
@@ -321,6 +324,7 @@ export function buildBus(): BusView {
 
   // ---------- 仕切りと手すり ----------
   partitions.forEach((p, i) => {
+    if (i > 0 && plain) return; // 立つ場所の仕切りは、回転バスだけ
     const h = i === 0 ? 1.15 : PARTITION.height;
     add(box(p.x0, p.x1, 0.03, h, p.z0, p.z1, S.partition, 0.01));
     const z = (p.z0 + p.z1) / 2;
@@ -333,14 +337,18 @@ export function buildBus(): BusView {
     add(pipe([[p.x0 + 0.02, h + 0.09, z], [p.x1 - 0.05, h + 0.09, z], [p.x1 - 0.05, h - 0.02, z]], 0.015));
     add(stopButton(p.x0 + 0.002, 1.52, z, -1, 0));
   });
-  // 右の壁の手すりと、降車ボタン
-  for (const [a, b] of [[2.1, 4.7], [5.1, 6.9], [7.3, 9.9]] as const)
-    add(pipe([[W, SILL + 0.1, a], [W - 0.045, SILL + 0.1, a], [W - 0.045, SILL + 0.1, b], [W, SILL + 0.1, b]], 0.013, S.steel, 0.02));
-  for (const z of [2.0, 3.4, 4.8, 6, 7.2, 8.6, 10]) add(stopButton(W - 0.001, 0.72, z, -1, 0));
-  for (const z of [2.6, 4.2, 7.6, 9.2]) add(stopButton(0.001, 0.72, z, 1, 0));
-  // 通路の、左の壁の手すり
-  for (const [a, b] of [[2.0, 4.7], [7.35, 9.9]] as const)
-    add(pipe([[0, SILL + 0.1, a], [0.045, SILL + 0.1, a], [0.045, SILL + 0.1, b], [0, SILL + 0.1, b]], 0.013, S.steel, 0.02));
+  if (!plain) {
+    // 右の壁の手すりと、降車ボタン
+    for (const [a, b] of [[2.1, 4.7], [5.1, 6.9], [7.3, 9.9]] as const)
+      add(pipe([[W, SILL + 0.1, a], [W - 0.045, SILL + 0.1, a], [W - 0.045, SILL + 0.1, b], [W, SILL + 0.1, b]], 0.013, S.steel, 0.02));
+    for (const z of [2.0, 3.4, 4.8, 6, 7.2, 8.6, 10]) add(stopButton(W - 0.001, 0.72, z, -1, 0));
+    for (const z of [2.6, 4.2, 7.6, 9.2]) add(stopButton(0.001, 0.72, z, 1, 0));
+    // 通路の、左の壁の手すり
+    for (const [a, b] of [[2.0, 4.7], [7.35, 9.9]] as const)
+      add(pipe([[0, SILL + 0.1, a], [0.045, SILL + 0.1, a], [0.045, SILL + 0.1, b], [0, SILL + 0.1, b]], 0.013, S.steel, 0.02));
+  } else {
+    for (const z of [2.7, 4.2, 7.6, 9.1]) add(stopButton(0.001, 0.74, z, 1, 0), stopButton(W - 0.001, 0.74, z, -1, 0));
+  }
 
   // ---------- 表示 ----------
   const priority = sign(0.5, 0.15, (c, w, h) => {
@@ -356,17 +364,16 @@ export function buildBus(): BusView {
   const wheelchair = label(0.46, 0.1, '車いすの方の場所', '#f4f2ec', '#1c1f24');
   wheelchair.rotation.y = -Math.PI / 2;
   wheelchair.position.set(W - 0.004, 2.1, wz);
-  top(wheelchair);
+  if (!plain) top(wheelchair);
 
   // ---------- 運賃の機械、角の影 ----------
-  add(buildFare());
+  add(buildFare(plain ? PLAIN : FARE));
   add(
     floorShade(0, DRIVER.zEnd, 0, DOORS.board.zStart, 1, 0),
     floorShade(0, DOORS.exit.zEnd, 0, Z, 1, 0),
     floorShade(0, 0, 0, DRIVER.zEnd, 1, 0),
     floorShade(W, STANDING.zStart, W, STANDING.zEnd, -1, 0),
-    floorShade(STANDING.xStart, partitions[1].z1, W, partitions[1].z1, 0, 1),
-    floorShade(STANDING.xStart, partitions[2].z0, W, partitions[2].z0, 0, -1),
+    ...(plain ? [] : [floorShade(STANDING.xStart, partitions[1].z1, W, partitions[1].z1, 0, 1), floorShade(STANDING.xStart, partitions[2].z0, W, partitions[2].z0, 0, -1)]),
     floorShade(0, Z, W, Z, 0, -1),
   );
 

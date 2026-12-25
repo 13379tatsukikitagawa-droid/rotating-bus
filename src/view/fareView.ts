@@ -149,10 +149,11 @@ function cardReader(f: { x0: number; x1: number; z0: number; z1: number }, title
   return g;
 }
 
-export function buildFare(): THREE.Group {
+type Spot = { x0: number; x1: number; z0: number; z1: number };
+export function buildFare(at: { boardReader: Spot; exitReader: Spot } = FARE): THREE.Group {
   const g = new THREE.Group();
   g.add(fareBox());
-  g.add(cardReader(FARE.boardReader, '乗るとき', true));
-  g.add(cardReader(FARE.exitReader, '降りるとき', false));
+  g.add(cardReader(at.boardReader, '乗るとき', true));
+  g.add(cardReader(at.exitReader, '降りるとき', false));
   return g;
 }

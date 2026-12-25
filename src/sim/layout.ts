@@ -32,28 +32,49 @@ export const ringBodies: Capsule[] = [RING.frontZ, RING.rearZ].map((zStart) => {
   };
 });
 
-/** 車体と車内の物。乗客は歩道の先まで歩いて行くので、こちらを使う。 */
-export const busObstacles: Obstacle[] = [
+/** 車体、運転席、運賃箱。2つのバスで同じ */
+export const shell: Box[] = [
   ...leftWallParts.map(([a, b]) => box(-sideWall, 0, a, b)),
   box(BUS.width, BUS.width + sideWall, -endWall, BUS.zEnd + endWall),
   box(0, BUS.width, -endWall, 0),
   box(0, BUS.width, BUS.zEnd, BUS.zEnd + endWall),
   box(DRIVER.xStart, BUS.width, 0, DRIVER.zEnd - PARTITION.thickness),
-  ...partitions,
-  ...[FARE.box, FARE.boardReader, FARE.exitReader].map((f) => box(f.x0, f.x1, f.z0, f.z1)),
+  partitions[0],
+  box(FARE.box.x0, FARE.box.x1, FARE.box.z0, FARE.box.z1),
+];
+/** 車体と車内の物。乗客は歩道の先まで歩いて行くので、こちらを使う。 */
+export const busObstacles: Obstacle[] = [
+  ...shell,
+  ...partitions.slice(1),
+  ...[FARE.boardReader, FARE.exitReader].map((f) => box(f.x0, f.x1, f.z0, f.z1)),
   ...ringBodies,
 ];
 
-export const obstacles: Obstacle[] = [
-  ...busObstacles,
-  // 自分が歩ける、外の歩道のはし
+/** 自分が歩ける、外の歩道のはし */
+const sidewalkEdges: Box[] = [
   box(OUTSIDE.xMin - 1, OUTSIDE.xMin, OUTSIDE.zMin, OUTSIDE.zMax),
   box(OUTSIDE.xMin - 1, -sideWall, OUTSIDE.zMin - 1, OUTSIDE.zMin),
   box(OUTSIDE.xMin - 1, -sideWall, OUTSIDE.zMax, OUTSIDE.zMax + 1),
 ];
+export const obstacles: Obstacle[] = [...busObstacles, ...sidewalkEdges];
 
 /** ドアの場所も壁と考えた一覧。車内の広さを測るときに使う。 */
 export const obstaclesDoorsShut: Obstacle[] = [...obstacles, box(-sideWall, 0, -endWall, BUS.zEnd + endWall)];
+
+export const shutDoors: Box[] = [DOORS.board, DOORS.exit].map((d) => box(-sideWall, 0, d.zStart, d.zEnd));
+
+/** 今、ぶつかる壁。ドアの開きぐあいと、バスが走っているかで変わる。inside = 車内の物 */
+export function wallsNow(p: Point, drive: { door: number; state: string; passed: number }, inside: Obstacle[]): Obstacle[] {
+  const shut = drive.door < 0.98 ? shutDoors : [];
+  if (drive.state !== 'moving') return [...inside, ...sidewalkEdges, ...shut];
+  if (p.x >= -sideWall) return [...inside, ...shut];
+  // 走っている間：外の歩道のはしは、町といっしょに流れる
+  const z = drive.passed;
+  return [box(-sideWall, 60, -1e4, 1e4), box(-60, OUTSIDE.xMin, -1e4, 1e4), box(-60, 60, -1e4, OUTSIDE.zMin + z), box(-60, 60, OUTSIDE.zMax + z, 1e4)];
+}
+
+/** ドアが閉まるときに、じゃまになる所 */
+export const inDoorway = ({ x, z }: Point) => x > -0.37 && x < 0.17 && z > DOORS.board.zStart - 0.2 && z < DOORS.exit.zEnd + 0.2;
 
 export type Place = 'outside' | 'door' | 'driver' | 'aisle' | 'standing' | 'ring';
 

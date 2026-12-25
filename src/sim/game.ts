@@ -1,13 +1,13 @@
 // 自分（プレイヤー）の動き：歩く、荷物を置く、すわる、運ばれる、立つ、降りる。
 // 画面には関係しないので、テストで最後まで動かせる。
-import { CROWD, DOORS, DRIVE, LUGGAGE, PEOPLE, PLAYER, RING, RINGS, OUTSIDE } from '../config';
+import { CROWD, DRIVE, LUGGAGE, PEOPLE, PLAYER, RING, RINGS } from '../config';
 import { luggageSlots } from './luggage';
 import { crowdObstacles } from './crowd';
 import { Drive } from './drive';
-import { busObstacles as insideObstacles, obstacles as busObstacles, placeOf, sideWall } from './layout';
+import { busObstacles, inDoorway, placeOf, wallsNow } from './layout';
 import type { People, PlayerInfo } from './people';
 import { distanceToBag, distanceToWindow, isAtAisle, seatPlace, turnProgress, turnTime } from './seats';
-import { walk, type Box, type Obstacle, type Point } from './walk';
+import { walk, type Obstacle, type Point } from './walk';
 
 export type Phase = 'walk' | 'putBag' | 'turn' | 'sit' | 'seated' | 'rise' | 'takeBag';
 export type Action = 'putBag' | 'sit' | 'button' | 'rise' | 'takeBag';
@@ -29,8 +29,6 @@ export interface BagSlot {
   z: number;
 }
 
-const box = (x0: number, x1: number, z0: number, z1: number): Box => ({ kind: 'box', x0, x1, z0, z1 });
-const shutDoors = [DOORS.board, DOORS.exit].map((d) => box(-sideWall, 0, d.zStart, d.zEnd));
 const FRONT_X = 0.6; // 席の前に立つときの x
 const smooth = (t: number) => t * t * t * (t * (6 * t - 15) + 10);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -41,7 +39,6 @@ export class Game {
   pos: Point = { x: 0, z: 0 };
   eye: number = PLAYER.eyeStand;
   /** 見ている向き。入力（マウスなど）と共有する */
-  look = { yaw: 0, pitch: 0 };
   rings: RingState[] = [];
   /** バスの運転とドア */
   drive = new Drive();
@@ -64,7 +61,7 @@ export class Game {
   private slots: (number | null)[] = [];
 
   /** people を入れないと、ほかの乗客は動かない（席と荷物の場所だけが、うまっている） */
-  constructor(public people: People | null = null) {
+  constructor(public people: People | null = null, readonly look = { yaw: 0, pitch: 0 }) {
     this.reset();
   }
 
@@ -97,17 +94,7 @@ export class Game {
 
   /** 立って、体がぶつかる物 */
   private solid(): Obstacle[] {
-    const { drive } = this;
-    const shut = drive.door < 0.98 ? shutDoors : [];
-    let fixed: Obstacle[] = [...busObstacles, ...shut];
-    if (drive.state === 'moving') {
-      // 走っている間：外の歩道のはしは、町といっしょに流れる
-      const z = drive.passed;
-      const out = this.pos.x < -sideWall;
-      fixed = out
-        ? [box(-sideWall, 60, -1e4, 1e4), box(-60, OUTSIDE.xMin, -1e4, 1e4), box(-60, 60, -1e4, OUTSIDE.zMin + z), box(-60, 60, OUTSIDE.zMax + z, 1e4)]
-        : [...insideObstacles, ...shut];
-    }
+    const fixed = wallsNow(this.pos, this.drive, busObstacles);
     if (!this.people) return fixed;
     const up = this.people.list.filter((p) => p.state !== 'sit' && p.state !== 'gone' && Math.abs(p.z - this.pos.z) < 3);
     return [...fixed, ...crowdObstacles(up.map((p) => ({ ...p, seated: false })), 0.012)];
@@ -233,8 +220,7 @@ export class Game {
 
   /** ドアが閉まるときに、じゃまになる所に立っている */
   get atDoor(): boolean {
-    const { x, z } = this.pos;
-    return this.phase === 'walk' && x > -0.37 && x < 0.17 && z > DOORS.board.zStart - 0.2 && z < DOORS.exit.zEnd + 0.2;
+    return this.phase === 'walk' && inDoorway(this.pos);
   }
   get outside(): boolean {
     return placeOf(this.pos) === 'outside';

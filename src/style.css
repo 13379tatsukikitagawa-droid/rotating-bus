@@ -121,3 +121,66 @@ kbd { margin-left: 8px; font: inherit; font-size: 13px; font-weight: 400; }
   #tools { flex-direction: row; }
   #caption { bottom: calc(var(--b) + 134px); font-size: 18px; } /* 右下のボタンのすぐ上 */
 }
+
+/* ---------- ふつうのバス ---------- */
+#bubbles, #pow { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+body[data-bus="ring"] :is(#bubbles, #pow, #speech, #result) { display: none; }
+#bubbles p {
+  position: absolute; left: 0; top: 0; padding: 6px 14px; border-radius: 18px;
+  background: #fff; border: 2px solid var(--ink); font-size: 18px; font-weight: 700; white-space: nowrap;
+}
+#bubbles p::after {
+  content: ""; position: absolute; left: 50%; bottom: -8px; width: 12px; height: 12px; margin-left: -6px;
+  background: #fff; border: solid var(--ink); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+#bubbles p[data-angry="true"] { border-width: 4px; border-radius: 6px; font-size: 21px; font-weight: 900; }
+#bubbles p[data-angry="true"]::after { border-width: 0 4px 4px 0; bottom: -10px; }
+#pow { display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: max(9vh, 60px) 0 max(23vh, 96px); }
+#pow svg { position: relative; width: min(74vw, 50vh, 400px); animation: pop 0.22s ease-out; }
+#pow text { font: 900 50px "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Noto Sans CJK JP", sans-serif; fill: var(--ink); }
+#pow p { padding: 3px 12px; border-radius: 6px; background: rgb(12 14 18 / 0.88); color: #fff; font-size: 14px; }
+#pow.late svg { visibility: hidden; }
+#stars { position: absolute; left: 50%; top: 46%; }
+#stars i {
+  position: absolute; font-style: normal; font-size: 40px; line-height: 1; margin: -20px; color: #fff; -webkit-text-stroke: 2px var(--ink);
+  animation: orbit 1.5s linear infinite; animation-delay: calc(var(--i) * -0.3s);
+}
+#stars i:nth-child(2) { --i: 1; } #stars i:nth-child(3) { --i: 2; } #stars i:nth-child(4) { --i: 3; } #stars i:nth-child(5) { --i: 4; }
+#stars i { --i: 0; --rx: min(38vw, 260px); --ry: min(9vh, 60px); }
+@keyframes pop { from { transform: scale(0.3) rotate(-14deg); } 70% { transform: scale(1.1) rotate(3deg); } }
+@keyframes orbit {
+  0%, 100% { transform: translate(var(--rx), 0); }
+  12.5% { transform: translate(calc(var(--rx) * 0.7), calc(var(--ry) * 0.7)); }
+  25% { transform: translate(0, var(--ry)) scale(1.15); }
+  37.5% { transform: translate(calc(var(--rx) * -0.7), calc(var(--ry) * 0.7)); }
+  50% { transform: translate(calc(var(--rx) * -1), 0); }
+  62.5% { transform: translate(calc(var(--rx) * -0.7), calc(var(--ry) * -0.7)) scale(0.8); }
+  75% { transform: translate(0, calc(var(--ry) * -1)) scale(0.7); }
+  87.5% { transform: translate(calc(var(--rx) * 0.7), calc(var(--ry) * -0.7)) scale(0.8); }
+}
+@media (prefers-reduced-motion: reduce) { #pow svg, #stars i { animation: none; } #stars { display: none; } }
+/* 自分のことば */
+#speech {
+  position: fixed; left: 50%; bottom: 200px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px);
+  color: #fff; font-size: 26px; font-weight: 900; text-align: center; pointer-events: none; text-wrap: balance; word-break: auto-phrase;
+  text-shadow: 0 0 4px #000, 0 0 10px #000, 0 2px 3px #000;
+}
+#result {
+  position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); width: max-content; max-width: calc(100% - 32px);
+  padding: 18px 28px; border-radius: 12px; background: #fff; text-align: center; pointer-events: none;
+}
+#result > p { font-size: 24px; font-weight: 900; }
+#result dl { display: flex; justify-content: center; gap: 28px; margin: 10px 0; }
+#result dt { font-size: 14px; }
+#result dd { margin: 0; font-size: 34px; font-weight: 900; line-height: 1.2; }
+#result small { font-size: 12px; word-break: keep-all; }
+@media (max-width: 760px) { #bubbles p { font-size: 16px; } #bubbles p[data-angry="true"] { font-size: 18px; } #speech { font-size: 22px; } #result { padding: 16px 18px; } #result dl { gap: 18px; } }
+@media (pointer: coarse) { #speech { bottom: calc(var(--b) + 196px); } }
+@media (pointer: coarse) and (orientation: landscape) { 
+  #speech { bottom: calc(var(--b) + 108px); }
+  #result { left: var(--l); top: var(--t); transform: none; max-width: calc(100% - var(--l) - var(--r) - 100px); padding: 8px 18px; }
+  #result > p { font-size: 18px; }
+  #result dl { margin: 2px 0; }
+  #result dd { font-size: 26px; }
+  body:has(#result:not([hidden])) :is(#info, #caption) { visibility: hidden; }
+}

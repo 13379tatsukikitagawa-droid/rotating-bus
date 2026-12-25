@@ -134,6 +134,7 @@ export const S = {
   plastic: surface(COLORS.plastic, 0.42),
   shell: surface(COLORS.shell, 0.5, { map: fine, bumpMap: fine, bumpScale: 0.2 }, 3),
   seat: surface(COLORS.seat, 0.95, { map: moquette, bumpMap: moquette, bumpScale: 0.8 }, 3.2),
+  seatPlain: surface(0x7d766c, 0.95, { map: moquette, bumpMap: moquette, bumpScale: 0.8 }, 3.2), // ふつうのバスの席。青は、回る席だけに使う
   piping: surface(0x123c80, 0.8),
   footPlate: surface(COLORS.footPlate, 0.6, { map: terrazzo }, 3),
   steel: surface(COLORS.steel, 0.5, { metalness: 1, roughnessMap: brushed }, 2),
